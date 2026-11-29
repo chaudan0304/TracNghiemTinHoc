@@ -15,6 +15,9 @@ return async function handler(request, response) {
     if (!validLessonId(lessonId)) return json(response, 400, { error: 'INVALID_LESSON' });
     const sql = getDatabase();
     const lesson = await loadLesson(sql, lessonId);
+    if (lesson.schoolId && lesson.schoolId !== schoolId) {
+      return json(response, 403, { error: 'SCHOOL_NOT_ALLOWED_FOR_LESSON' });
+    }
     const result = grade(lesson, answers);
     await prepare(sql);
     const [school] = await sql`SELECT id FROM quiz_schools WHERE id = ${schoolId} AND active = true`;

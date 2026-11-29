@@ -2,11 +2,15 @@ import { database, ensureTableOnce, json } from '../lib/server.js';
 import { authenticateTeacher, clearTeacherSession, loginTeacher } from '../lib/teacher-auth.js';
 import { handleTeacherAccounts, updateTeacherProfile } from '../lib/teacher-accounts.js';
 import { listLessons, loadLesson } from '../lib/lesson-store.js';
-import { EXCELLENT_SCORE } from '../lib/score-levels.js';
+import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE } from '../lib/score-levels.js';
+import { VN_ACCENT_FROM, VN_ACCENT_TO, normalizeVnSearch } from '../lib/vn-search.js';
 import { summarizeQuestionResponses } from '../lib/question-stats.js';
 import { DEFAULT_SCHOOL_ID, handleSchools, validSchoolId } from '../lib/schools.js';
 import { migrateSchools } from '../lib/school-migration.js';
 import { currentAcademicYear, parseAcademicYearFilter } from '../lib/academic-year.js';
+import { buildAttemptReview } from '../lib/attempt-detail.js';
+import { buildGradebookStudents, resolveGradebookCatalog } from '../lib/gradebook.js';
+import { validLessonId } from '../lib/lesson-store.js';
 
 export function createTeacherHandler(getDatabase = database, prepare = ensureTableOnce) {
 return async function handler(request, response) {
@@ -161,9 +165,69 @@ return async function handler(request, response) {
     if (request.method === 'GET') {
       const classFilter = params.get('className') || '';
       const requestedClass = classFilter.trim();
-      if (identity.classes !== null && requestedClass && (type !== 'ranking' || requestedClass !== 'ALL') &&
+      if (identity.classes !== null && requestedClass && !((type === 'ranking' || type === 'gradebook') && requestedClass === 'ALL') &&
           !identity.classes.includes(requestedClass.toUpperCase())) {
         return json(response, 403, { error: 'FORBIDDEN' });
+      }
+      if (type === 'attempt-detail') {
+        const attemptId = String(params.get('attemptId') || '');
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attemptId)) {
+          return json(response, 400, { error: 'INVALID_ID' });
+        }
+        const [attempt] = await sql`SELECT id, lesson_id, student_name, class_name, answers,
+          correct_count, total_questions, score, time_taken_seconds, submitted_at
+          FROM quiz_attempts
+          WHERE id = ${attemptId}
+            AND school_id = ${schoolId}
+            AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)`;
+        if (!attempt) return json(response, 404, { error: 'ATTEMPT_NOT_FOUND' });
+        let lesson = null;
+        try {
+          lesson = await loadLesson(sql, attempt.lesson_id);
+        } catch (error) {
+          if (error.message !== 'LESSON_NOT_FOUND') throw error;
+        }
+        return json(response, 200, buildAttemptReview(attempt, lesson));
+      }
+      if (type === 'gradebook') {
+        const grade = params.get('grade') || '';
+        const scoring = params.get('scoring') || 'max';
+        const className = requestedClass;
+        const rawLessonIds = params.get('lessonIds');
+        if (!/^[345]$/.test(grade) || !['max', 'latest'].includes(scoring) || className.length > 30) {
+          return json(response, 400, { error: 'INVALID_FILTER' });
+        }
+        let requestedIds = null;
+        if (rawLessonIds !== null && rawLessonIds.trim() !== '') {
+          requestedIds = rawLessonIds.split(',').map(item => item.trim()).filter(Boolean);
+          if (!requestedIds.length || requestedIds.length > 100 || !requestedIds.every(validLessonId)) {
+            return json(response, 400, { error: 'INVALID_LESSON' });
+          }
+        }
+        const catalog = await listLessons(sql);
+        const { selectedLessons, selectedIds, aliasMap } = resolveGradebookCatalog(catalog, grade, requestedIds, schoolId);
+        if (!selectedIds.length) {
+          return json(response, 200, { grade, scoring, lessons: [], students: [] });
+        }
+        const selectedJson = JSON.stringify(selectedIds);
+        const aliasJson = JSON.stringify(aliasMap);
+        const records = await sql`SELECT student_name, class_name, mapped_lesson_id AS lesson_id,
+          MAX(score)::float AS max_score,
+          (ARRAY_AGG(score ORDER BY submitted_at DESC, id DESC))[1]::float AS latest_score
+          FROM quiz_attempts
+          CROSS JOIN LATERAL (SELECT COALESCE(${aliasJson}::jsonb ->> lesson_id, lesson_id) AS mapped_lesson_id) AS mapped
+          WHERE school_id = ${schoolId}
+            AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
+            AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)
+            AND (${className} = '' OR ${className} = 'ALL' OR class_name = ${className})
+            AND jsonb_exists(${selectedJson}::jsonb, mapped_lesson_id)
+          GROUP BY student_name, class_name, mapped_lesson_id`;
+        return json(response, 200, {
+          grade,
+          scoring,
+          lessons: selectedLessons,
+          students: buildGradebookStudents(records, selectedLessons, scoring)
+        });
       }
       if (type === 'student-attempts') {
         const studentName = params.get('studentName') || '';
@@ -175,7 +239,7 @@ return async function handler(request, response) {
         }
 
         const pageSize = 50;
-        const rows = await sql`SELECT lesson_id, correct_count, total_questions, score, time_taken_seconds, submitted_at
+        const rows = await sql`SELECT id, lesson_id, correct_count, total_questions, score, time_taken_seconds, submitted_at
           FROM quiz_attempts WHERE student_name = ${studentName} AND class_name = ${className}
           AND school_id = ${schoolId}
           AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
@@ -188,11 +252,87 @@ return async function handler(request, response) {
         const className = requestedClass;
         if (className.length > 30) return json(response, 400, { error: 'INVALID_FILTER' });
 
-        const { gradeTotals, lessonIdsByGrade, aliases } = await loadRankingCatalog(sql);
+        const { gradeTotals, lessonIdsByGrade, aliases } = await loadRankingCatalog(sql, schoolId);
         const catalog = JSON.stringify(lessonIdsByGrade);
         const revisions = JSON.stringify(aliases);
 
         if (mode === 'student') {
+          if (params.has('offset')) {
+            const studentOffset = Number(params.get('offset') ?? '0');
+            const studentLimit = Number(params.get('limit') ?? '100');
+            const gradeFilter = params.get('grade') || 'ALL';
+            const searchQuery = params.get('search')?.trim() || '';
+            if (!Number.isSafeInteger(studentOffset) || studentOffset < 0 ||
+                !Number.isInteger(studentLimit) || studentLimit < 1 || studentLimit > 100 ||
+                !['ALL', '3', '4', '5'].includes(gradeFilter) || searchQuery.length > 100) {
+              return json(response, 400, { error: 'INVALID_FILTER' });
+            }
+            const searchNorm = normalizeVnSearch(searchQuery);
+            const [row] = await sql`WITH student_agg AS (
+              SELECT student_name,
+                class_name,
+                COUNT(DISTINCT progress_lesson_id) FILTER (
+                  WHERE jsonb_exists(${catalog}::jsonb -> COALESCE(substring(class_name FROM '^[^0-9]*([345])'), 'all'), progress_lesson_id)
+                )::int AS completed_lessons,
+                COUNT(*)::int AS total_attempts,
+                COALESCE(ROUND(AVG(score), 1), 0)::float AS avg_score,
+                COALESCE(MAX(score), 0)::float AS max_score,
+                COALESCE(ROUND(AVG(time_taken_seconds)), 0)::int AS avg_time_seconds,
+                AVG(time_taken_seconds) AS raw_avg_time,
+                MAX(submitted_at) AS latest_submission
+              FROM quiz_attempts
+              CROSS JOIN LATERAL (SELECT COALESCE(${revisions}::jsonb ->> lesson_id, lesson_id) AS progress_lesson_id) AS progress
+              WHERE (${className} = '' OR ${className} = 'ALL' OR class_name = ${className})
+                AND (${gradeFilter} = 'ALL' OR substring(class_name FROM '^[^0-9]*([345])') = ${gradeFilter})
+                AND (${searchNorm} = '' OR position(${searchNorm} in translate(lower(student_name), ${VN_ACCENT_FROM}, ${VN_ACCENT_TO})) > 0)
+                AND school_id = ${schoolId}
+                AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
+                AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)
+              GROUP BY student_name, class_name
+            ), summary AS (
+              SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE avg_score >= ${EXCELLENT_SCORE})::int AS good,
+                COUNT(*) FILTER (WHERE avg_score >= ${GOOD_SCORE} AND avg_score < ${EXCELLENT_SCORE})::int AS fair,
+                COUNT(*) FILTER (WHERE avg_score >= ${PASS_SCORE} AND avg_score < ${GOOD_SCORE})::int AS pass,
+                COUNT(*) FILTER (WHERE avg_score < ${PASS_SCORE})::int AS low
+              FROM student_agg
+            )
+            SELECT summary.total, summary.good, summary.fair, summary.pass, summary.low,
+              COALESCE((
+                SELECT json_agg(page_row ORDER BY row_rank) FROM (
+                  SELECT ROW_NUMBER() OVER (ORDER BY avg_score DESC, raw_avg_time ASC NULLS LAST, student_name ASC, class_name ASC)::int AS row_rank,
+                    json_build_object(
+                      'student_name', student_name,
+                      'class_name', class_name,
+                      'completed_lessons', completed_lessons,
+                      'total_attempts', total_attempts,
+                      'avg_score', avg_score,
+                      'max_score', max_score,
+                      'avg_time_seconds', avg_time_seconds,
+                      'latest_submission', latest_submission
+                    ) AS page_row
+                  FROM student_agg
+                  ORDER BY avg_score DESC, raw_avg_time ASC NULLS LAST, student_name ASC, class_name ASC
+                  LIMIT ${studentLimit} OFFSET ${studentOffset}
+                ) AS paged
+              ), '[]'::json) AS students
+            FROM summary`;
+            const students = Array.isArray(row?.students) ? row.students : [];
+            const total = Number(row?.total) || 0;
+            return json(response, 200, {
+              students,
+              total,
+              hasMore: studentOffset + students.length < total,
+              summary: {
+                good: Number(row?.good) || 0,
+                fair: Number(row?.fair) || 0,
+                pass: Number(row?.pass) || 0,
+                low: Number(row?.low) || 0
+              },
+              gradeTotals
+            });
+          }
+
           const students = await sql`SELECT student_name,
             class_name,
             COUNT(DISTINCT progress_lesson_id) FILTER (
@@ -317,12 +457,12 @@ function validMergeValue(value, maxLength) {
   return typeof value === 'string' && value.length <= maxLength && Boolean(value.trim());
 }
 
-async function loadRankingCatalog(sql) {
+async function loadRankingCatalog(sql, schoolId = null) {
   const lessons = await listLessons(sql);
   const lessonIdsByGrade = { '3': [], '4': [], '5': [], all: [] };
   const aliases = Object.fromEntries(lessons.filter(lesson => lesson.replacesLessonId).map(lesson => [lesson.id, lesson.replacesLessonId]));
-  for (const { id, grade, replacesLessonId } of lessons) {
-    if (replacesLessonId) continue;
+  for (const { id, grade, replacesLessonId, hidden, schoolId: lessonSchoolId } of lessons) {
+    if (replacesLessonId || hidden || (lessonSchoolId && schoolId && lessonSchoolId !== schoolId)) continue;
     lessonIdsByGrade.all.push(id);
     lessonIdsByGrade[grade]?.push(id);
   }

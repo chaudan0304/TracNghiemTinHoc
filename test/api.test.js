@@ -426,3 +426,47 @@ test('teacher can edit a student identity without implicitly merging two student
   databaseResult = { updated_count: 0, target_exists: false };
   assert.equal((await send(body)).code, 409);
 });
+
+test('teacher student ranking supports SQL search, grade filtering, summary buckets, and pagination', async t => {
+  const previous = { secret: process.env.SESSION_SECRET, admin: process.env.ADMIN_PASSWORD };
+  process.env.SESSION_SECRET = 'paged-student-secret';
+  process.env.ADMIN_PASSWORD = 'paged-student-admin';
+  t.after(() => {
+    if (previous.secret === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = previous.secret;
+    if (previous.admin === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = previous.admin;
+  });
+
+  const headers = { cookie: `teacher_session=${teacherSessionToken('admin')}` };
+  let capturedValues = null;
+  const sql = async (parts, ...values) => {
+    const query = parts.join('?');
+    if (query.includes('FROM quiz_lessons')) return seedCatalog();
+    capturedValues = values;
+    assert.match(query, /WITH student_agg AS[\s\S]+LIMIT \? OFFSET \?/);
+    return [{
+      total: 150, good: 80, fair: 40, pass: 20, low: 10,
+      students: [{ student_name: 'Nguyễn Minh Khôi', class_name: '4A1', completed_lessons: 10, total_attempts: 12, avg_score: 9.2, max_score: 10, avg_time_seconds: 150, latest_submission: '2026-11-29T10:00:00Z' }]
+    }];
+  };
+  const handler = createTeacherHandler(() => sql, async () => {});
+
+  const badGrade = response();
+  await handler({ method: 'GET', headers, url: '/api/teacher?type=ranking&mode=student&offset=0&grade=9' }, badGrade);
+  assert.equal(badGrade.code, 400);
+
+  const paged = response();
+  await handler({
+    method: 'GET',
+    headers,
+    url: '/api/teacher?type=ranking&mode=student&offset=0&limit=50&grade=4&className=ALL&search=Kh%C3%B4i'
+  }, paged);
+  assert.equal(paged.code, 200);
+  assert.equal(paged.body.total, 150);
+  assert.equal(paged.body.hasMore, true);
+  assert.deepEqual(paged.body.summary, { good: 80, fair: 40, pass: 20, low: 10 });
+  assert.equal(paged.body.students.length, 1);
+  assert.ok(capturedValues.includes('4'));
+  assert.ok(capturedValues.includes('khoi'));
+  assert.ok(capturedValues.includes(50));
+  assert.ok(capturedValues.includes(0));
+});

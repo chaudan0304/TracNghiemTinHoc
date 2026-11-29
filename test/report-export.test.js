@@ -32,3 +32,25 @@ test('Word and PDF produce native files for empty and populated reports', async 
     }
   }
 });
+
+test('Wide gradebook reports export numeric matrix scores cleanly in Excel and PDF', async () => {
+  const wide = {
+    title: 'Sổ điểm tổng hợp',
+    scope: 'Khối 4',
+    rows: [
+      ['STT', 'Họ và tên', 'Lớp', 'Số bài đã làm', 'Điểm TB', ...Array.from({ length: 12 }, (_, i) => `Bài ${i + 1}: Nội dung luyện tập`)],
+      [1, 'Nguyễn Minh Khôi', '4A1', 2, 9.25, 9, 9.5, '', '', '', '', '', '', '', '', '', '']
+    ]
+  };
+  const xlsx = await createReportFile('xlsx', wide);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await xlsx.arrayBuffer());
+  const sheet = workbook.worksheets[0];
+  assert.equal(sheet.getCell('D5').value, 2);
+  assert.equal(sheet.getCell('D5').numFmt, undefined);
+  assert.equal(sheet.getCell('E5').value, 9.25);
+  assert.equal(sheet.getCell('E5').numFmt, '0.0#');
+  assert.equal(sheet.getCell('F5').numFmt, '0.0#');
+  const pdf = await createReportFile('pdf', wide);
+  assert.equal(await pdf.slice(0, 5).text(), '%PDF-');
+});

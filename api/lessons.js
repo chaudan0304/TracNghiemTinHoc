@@ -1,5 +1,6 @@
 import { database, json } from '../lib/server.js';
 import { authenticateTeacher } from '../lib/teacher-auth.js';
+import { validSchoolId } from '../lib/schools.js';
 import { LESSON_LIMITS, LessonInputError, normalizeLessonUpdate, normalizeNewLessons } from '../lib/lesson-input.js';
 import { createLessons, deleteLessonIfUnused, listLessons, loadLesson, questionFeedback, updateLesson, validLessonId } from '../lib/lesson-store.js';
 
@@ -7,8 +8,26 @@ function canManageLesson(teacher, lesson) {
   if (!teacher) return false;
   if (teacher.role === 'admin') return Boolean(lesson.authorName);
   if (!lesson.authorName) return false;
+  if (lesson.schoolId && lesson.schoolId !== teacher.schoolId) return false;
   if (lesson.authorUsername) return lesson.authorUsername === teacher.username;
   return lesson.authorName === teacher.displayName;
+}
+
+async function resolveLessonSchoolId(sql, teacher, rawSchoolId, fallbackSchoolId = null) {
+  if (teacher.role !== 'admin') {
+    if (rawSchoolId !== undefined && rawSchoolId !== null && rawSchoolId !== '' && rawSchoolId !== teacher.schoolId) {
+      const error = new Error('FORBIDDEN');
+      error.status = 403;
+      throw error;
+    }
+    return teacher.schoolId;
+  }
+  const chosen = rawSchoolId === undefined ? fallbackSchoolId : rawSchoolId;
+  if (!chosen) return null;
+  if (!validSchoolId(chosen)) throw new LessonInputError('Mã trường học không hợp lệ.');
+  const [school] = await sql`SELECT id FROM quiz_schools WHERE id = ${chosen}`;
+  if (!school) throw new LessonInputError('Không tìm thấy trường học đã chọn.');
+  return school.id;
 }
 
 function publicLessonSummary(lesson) {
@@ -17,6 +36,7 @@ function publicLessonSummary(lesson) {
     grade: lesson.grade,
     lessonTitle: lesson.lessonTitle,
     authorName: lesson.authorName ?? null,
+    schoolId: lesson.schoolId ?? null,
     subjectBadge: lesson.subjectBadge,
     timeLimitSeconds: lesson.timeLimitSeconds,
     questionCount: lesson.questionCount
@@ -33,8 +53,14 @@ export function createLessonsHandler(getDatabase = database) {
         if (Buffer.byteLength(JSON.stringify(input ?? null)) > LESSON_LIMITS.bytes) {
           throw new LessonInputError('Nội dung nhập quá lớn. Hãy chia thành nhiều lượt.');
         }
-        const lessons = normalizeNewLessons(input).map(lesson => ({ ...lesson, authorName: teacher.displayName }));
-        const rows = await createLessons(getDatabase(), lessons, teacher.username);
+        const sql = getDatabase();
+        const lessonSchoolId = await resolveLessonSchoolId(sql, teacher, request.body?.schoolId, null);
+        const lessons = normalizeNewLessons(input).map(lesson => ({
+          ...lesson,
+          authorName: teacher.displayName,
+          ...(lessonSchoolId ? { schoolId: lessonSchoolId } : {})
+        }));
+        const rows = await createLessons(sql, lessons, teacher.username);
         return json(response, 201, { ids: rows.map(row => row.id) });
       }
       if (request.method === 'PUT') {
@@ -55,10 +81,13 @@ export function createLessonsHandler(getDatabase = database) {
           if (Buffer.byteLength(JSON.stringify(body)) > LESSON_LIMITS.bytes) {
             throw new LessonInputError('Nội dung nhập quá lớn.');
           }
+          const lessonSchoolId = await resolveLessonSchoolId(sql, teacher, body.schoolId, existing.schoolId ?? null);
           nextLesson = normalizeLessonUpdate(body, existing);
+          if (lessonSchoolId) nextLesson.schoolId = lessonSchoolId;
+          else delete nextLesson.schoolId;
         }
         await updateLesson(sql, body.id, nextLesson);
-        return json(response, 200, { id: body.id, hidden: Boolean(nextLesson.hidden) });
+        return json(response, 200, { id: body.id, hidden: Boolean(nextLesson.hidden), schoolId: nextLesson.schoolId ?? null });
       }
       if (request.method === 'DELETE') {
         const teacher = await authenticateTeacher(request, getDatabase);
@@ -79,20 +108,30 @@ export function createLessonsHandler(getDatabase = database) {
       const question = params.get('question');
       if (id === null && question === null) {
         const rows = await listLessons(getDatabase());
+        const requestedSchool = params.get('schoolId');
+        if (requestedSchool && !validSchoolId(requestedSchool)) {
+          return json(response, 400, { error: 'INVALID_SCHOOL' });
+        }
         if (params.get('manage') === '1') {
           const teacher = await authenticateTeacher(request, getDatabase);
           if (!teacher) return json(response, 401, { error: 'UNAUTHORIZED' });
+          const visibleSchool = teacher.role === 'teacher' ? teacher.schoolId : (requestedSchool || null);
           return json(response, 200, {
-            lessons: rows.map(lesson => ({
-              ...publicLessonSummary(lesson),
-              hidden: Boolean(lesson.hidden),
-              replacedByLessonId: lesson.replacedByLessonId ?? null,
-              editable: canManageLesson(teacher, lesson)
-            }))
+            lessons: rows
+              .filter(lesson => !visibleSchool || !lesson.schoolId || lesson.schoolId === visibleSchool)
+              .map(lesson => ({
+                ...publicLessonSummary(lesson),
+                hidden: Boolean(lesson.hidden),
+                replacedByLessonId: lesson.replacedByLessonId ?? null,
+                editable: canManageLesson(teacher, lesson)
+              }))
           });
         }
         return json(response, 200, {
-          lessons: rows.filter(lesson => !lesson.hidden && !lesson.replacedByLessonId).map(publicLessonSummary)
+          lessons: rows
+            .filter(lesson => !lesson.hidden && !lesson.replacedByLessonId &&
+              (!lesson.schoolId || (requestedSchool && lesson.schoolId === requestedSchool)))
+            .map(publicLessonSummary)
         });
       }
       if (!validLessonId(id)) return json(response, 400, { error: 'INVALID_LESSON' });
@@ -115,6 +154,7 @@ export function createLessonsHandler(getDatabase = database) {
           grade: lesson.grade,
           lessonTitle: lesson.lessonTitle,
           authorName: lesson.authorName ?? null,
+          schoolId: lesson.schoolId ?? null,
           timeLimitSeconds: lesson.timeLimitSeconds,
           hidden: Boolean(lesson.hidden),
           questions: lesson.questions
@@ -123,6 +163,7 @@ export function createLessonsHandler(getDatabase = database) {
       if (lesson.hidden) return json(response, 404, { error: 'LESSON_NOT_FOUND' });
       return json(response, 200, {
         id: lesson.id, grade: lesson.grade, lessonTitle: lesson.lessonTitle, authorName: lesson.authorName ?? null,
+        ...(lesson.schoolId ? { schoolId: lesson.schoolId } : {}),
         ...(lesson.replacedByLessonId ? { redirectLessonId: lesson.replacedByLessonId } : {}),
         subjectBadge: lesson.subjectBadge, gameTitle: lesson.gameTitle,
         timeLimitSeconds: lesson.timeLimitSeconds, pointsPerQuestion: lesson.pointsPerQuestion,
@@ -133,6 +174,7 @@ export function createLessonsHandler(getDatabase = database) {
         }))
       });
     } catch (error) {
+      if (error.status === 403) return json(response, 403, { error: 'FORBIDDEN' });
       if (error instanceof LessonInputError) return json(response, 400, { error: 'INVALID_LESSONS', message: error.message });
       if (error.code === '23505') return json(response, 409, { error: 'LESSON_ALREADY_EXISTS' });
       if (error.message === 'LESSON_NOT_FOUND') return json(response, 404, { error: 'LESSON_NOT_FOUND' });

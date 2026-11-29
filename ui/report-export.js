@@ -75,7 +75,7 @@ async function excelFile({ title, subtitle, headers, values }) {
     views: [{ state: 'frozen', ySplit: 4, showGridLines: false }],
     pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '4:4' }
   });
-  sheet.columns = headers.map(label => ({ width: Math.max(label.length + 3, columnWeight(label) * 13) }));
+  sheet.columns = headers.map(label => ({ width: Math.min(26, Math.max(label.length + 3, columnWeight(label) * 13)) }));
   sheet.mergeCells(1, 1, 1, headers.length);
   sheet.mergeCells(2, 1, 2, headers.length);
   sheet.getCell('A1').value = title;
@@ -87,7 +87,7 @@ async function excelFile({ title, subtitle, headers, values }) {
   sheet.getRow(2).height = 25;
   [headers, ...values].forEach((row, index) => {
     const excelRow = sheet.getRow(index + 4);
-    excelRow.height = index === 0 ? 32 : 30;
+    excelRow.height = index === 0 ? (headers.length > 8 ? 38 : 32) : 30;
     row.forEach((value, col) => {
       const cell = excelRow.getCell(col + 1);
       cell.value = value ?? '';
@@ -95,7 +95,7 @@ async function excelFile({ title, subtitle, headers, values }) {
         cell.value = Number(value.slice(0, -1)) / 100;
         cell.numFmt = '0%';
       }
-      if (index > 0 && typeof value === 'number' && /^Điểm/.test(headers[col])) cell.numFmt = '0.0#';
+      if (index > 0 && typeof value === 'number' && !/^(STT|Số |Tổng |Sĩ số|Hạng)/.test(headers[col])) cell.numFmt = '0.0#';
       cell.font = { name: 'Arial', size: 10, bold: index === 0, color: { argb: 'FF' + (index === 0 ? 'FFFFFF' : ink) } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + (index === 0 ? navy : index % 2 ? 'FFFFFF' : light) } };
       cell.alignment = { vertical: 'middle', horizontal: alignedLeft(headers[col]) ? 'left' : 'center', wrapText: true };
@@ -117,12 +117,14 @@ function pdfFile({ title, subtitle, headers, values, widths }) {
     alignment: alignedLeft(headers[col]) ? 'left' : 'center',
     fillColor: '#' + (index === 0 ? navy : index % 2 ? 'FFFFFF' : light)
   })));
+  const wide = headers.length > 10;
+  const availableWidth = 768 - (wide ? 4 : 9) * headers.length;
   return pdfMake.createPdf({
     info: { title },
     pageSize: 'A4',
     pageOrientation: 'landscape',
-    pageMargins: [36, 32, 36, 38],
-    defaultStyle: { fontSize: 9 },
+    pageMargins: [wide ? 24 : 36, 32, wide ? 24 : 36, 38],
+    defaultStyle: { fontSize: wide ? 7 : 9 },
     footer: (page, count) => ({ text: `Trang ${page} / ${count}`, alignment: 'right', margin: [36, 8, 36, 0], color: '#' + ink }),
     content: [
       { text: title, fontSize: 19, bold: true, alignment: 'center', margin: [0, 0, 0, 6] },
@@ -132,7 +134,7 @@ function pdfFile({ title, subtitle, headers, values, widths }) {
           hLineColor: () => '#' + border, vLineColor: () => '#' + border,
           paddingTop: () => 5, paddingBottom: () => 5
         },
-        table: { headerRows: 1, dontBreakRows: true, widths: widths.map(width => Math.floor(width * (768 - 9 * headers.length))), body }
+        table: { headerRows: 1, dontBreakRows: true, widths: widths.map(width => Math.max(16, Math.floor(width * availableWidth))), body }
       },
       ...(values.length ? [] : [{ text: 'Không có dữ liệu.', margin: [0, 8, 0, 0] }])
     ]

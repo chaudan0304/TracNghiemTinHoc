@@ -75,5 +75,10 @@ export function initializeSchools(api, onSelectionChange) {
       save.disabled = cancel.disabled = false;
     }
   });
-  return { load, get id() { return select.value; }, get name() { return schools.find(s => s.id === select.value)?.name || ''; } };
+  return {
+    load,
+    get id() { return select.value; },
+    get name() { return schools.find(s => s.id === select.value)?.name || ''; },
+    get list() { return schools; }
+  };
 }

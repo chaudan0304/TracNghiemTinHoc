@@ -97,6 +97,7 @@ export function initializeLessonEditor(actions) {
   const draftText = byId('lesson-draft-text');
   const draftRestore = byId('lesson-draft-restore');
   const draftDiscard = byId('lesson-draft-discard');
+  const scopeSelect = byId('lesson-scope-school');
   const managedList = byId('managed-lessons-list');
   const managedStatus = byId('managed-lessons-status');
   const managedRefresh = byId('managed-lessons-refresh');
@@ -126,6 +127,7 @@ export function initializeLessonEditor(actions) {
       grade: Number(value('grade')),
       title: value('title'),
       minutes: Number(value('minutes')),
+      schoolId: scopeSelect?.value || '',
       questions: [...questions.children].map(readQuestionCard)
     };
   }
@@ -285,6 +287,28 @@ export function initializeLessonEditor(actions) {
     if (focus) card.querySelector('input').focus();
   }
 
+  function syncScopeOptions(preferredSchoolId = null) {
+    if (!scopeSelect) return;
+    const scope = actions.getScope ? actions.getScope() : null;
+    const currentVal = preferredSchoolId !== null ? (preferredSchoolId || '') : scopeSelect.value;
+    scopeSelect.replaceChildren();
+    if (!scope || scope.role !== 'admin') {
+      const schoolId = scope?.schoolId || '';
+      const schoolName = scope?.schools?.find(s => s.id === schoolId)?.name || schoolId || 'Trường đang phụ trách';
+      scopeSelect.add(new Option(`${schoolName} (riêng trường)`, schoolId));
+      scopeSelect.value = schoolId;
+      scopeSelect.disabled = true;
+      return;
+    }
+    scopeSelect.add(new Option('Dùng chung tất cả trường', ''));
+    for (const school of scope.schools || []) {
+      scopeSelect.add(new Option(school.name + (school.active ? '' : ' (đã ẩn)'), school.id));
+    }
+    scopeSelect.value = currentVal;
+    if (scopeSelect.value !== currentVal) scopeSelect.value = '';
+    scopeSelect.disabled = false;
+  }
+
   function resetManualForm(clearSavedDraft = false) {
     clearTimeout(draftTimer);
     editingLesson = null;
@@ -292,6 +316,7 @@ export function initializeLessonEditor(actions) {
     manual.elements.namedItem('title').value = '';
     manual.elements.namedItem('grade').value = '3';
     manual.elements.namedItem('minutes').value = '15';
+    syncScopeOptions('');
     questions.replaceChildren();
     addQuestion();
     manualSubmit.textContent = 'Lưu bài học';
@@ -317,6 +342,9 @@ export function initializeLessonEditor(actions) {
     manualDirty = true;
     persistManualDraft();
   });
+  scopeSelect?.addEventListener('change', () => {
+    if (manualDirty) persistManualDraft();
+  });
   draftRestore?.addEventListener('click', () => {
     const draft = loadLessonDraft();
     if (!draft) {
@@ -327,6 +355,7 @@ export function initializeLessonEditor(actions) {
     manual.elements.namedItem('title').value = draft.title || '';
     manual.elements.namedItem('grade').value = String([3, 4, 5].includes(Number(draft.grade)) ? draft.grade : 3);
     manual.elements.namedItem('minutes').value = String(Number(draft.minutes) > 0 ? draft.minutes : 15);
+    syncScopeOptions(draft.schoolId ?? '');
     questions.replaceChildren();
     for (const question of draft.questions) addQuestion(false, question);
     manualSubmit.textContent = editingLesson ? 'Cập nhật bài học' : 'Lưu bài học';
@@ -357,6 +386,7 @@ export function initializeLessonEditor(actions) {
   });
 
   async function refreshManaged() {
+    syncScopeOptions();
     if (!actions.listManaged) return;
     managedRefresh.disabled = true;
     managedStatus.textContent = 'Đang tải bài học tự tạo...';
@@ -384,6 +414,14 @@ export function initializeLessonEditor(actions) {
           badge.className = 'managed-lesson-badge';
           badge.textContent = 'Đã ẩn';
           titleRow.append(badge);
+        }
+        if (lesson.schoolId) {
+          const scope = actions.getScope ? actions.getScope() : null;
+          const schoolLabel = scope?.schools?.find(s => s.id === lesson.schoolId)?.name || lesson.schoolId;
+          const schoolBadge = document.createElement('span');
+          schoolBadge.className = 'managed-lesson-badge';
+          schoolBadge.textContent = `🏫 ${schoolLabel}`;
+          titleRow.append(schoolBadge);
         }
         const sub = document.createElement('div');
         sub.className = 'managed-lesson-sub';
@@ -470,6 +508,7 @@ export function initializeLessonEditor(actions) {
       manual.elements.namedItem('title').value = detail.lessonTitle;
       manual.elements.namedItem('grade').value = String(detail.grade);
       manual.elements.namedItem('minutes').value = String(Math.max(1, Math.round(detail.timeLimitSeconds / 60)));
+      syncScopeOptions(detail.schoolId ?? '');
       questions.replaceChildren();
       for (const question of detail.questions) addQuestion(false, question);
       manualSubmit.textContent = 'Cập nhật bài học';
@@ -493,12 +532,15 @@ export function initializeLessonEditor(actions) {
       } else {
         normalizeNewLessons(lessons);
       }
+      const schoolId = scopeSelect ? (scopeSelect.value || null) : null;
       const payload = editingLesson && form === manual
-        ? { id: editingLesson.id, hidden: Boolean(editingLesson.hidden), ...lessons[0] }
-        : { lessons };
+        ? { id: editingLesson.id, hidden: Boolean(editingLesson.hidden), schoolId, ...lessons[0] }
+        : { lessons, schoolId };
       const body = JSON.stringify(payload);
       if (new Blob([body]).size > LESSON_LIMITS.bytes) throw new Error('Nội dung nhập quá lớn. Hãy chia thành nhiều lượt.');
       saving = true;
+      const scopeWasDisabled = scopeSelect?.disabled ?? true;
+      if (scopeSelect) scopeSelect.disabled = true;
       fields.forEach(element => { element.disabled = true; });
       setStatus(editingLesson && form === manual ? 'Đang cập nhật bài học...' : 'Đang lưu bài học...');
       let ids;
@@ -513,6 +555,7 @@ export function initializeLessonEditor(actions) {
         }
       } finally {
         fields.forEach(element => { element.disabled = false; });
+        if (scopeSelect && !scopeWasDisabled) scopeSelect.disabled = false;
       }
       const wasEditing = editingLesson && form === manual;
       onSuccess();
@@ -543,6 +586,7 @@ export function initializeLessonEditor(actions) {
       grade: Number(value('grade')),
       title: value('title'),
       minutes: Number(value('minutes')),
+      schoolId: scopeSelect?.value || '',
       questions: [...questions.children].map(readQuestionCard)
     };
     publish([input], manual, () => resetManualForm(true));
@@ -599,6 +643,7 @@ export function initializeLessonEditor(actions) {
     });
   });
 
+  refreshManaged.syncScopeOptions = syncScopeOptions;
   refreshManaged.refreshDraftBanner = refreshDraftBanner;
   refreshManaged.prepareReload = () => {
     persistManualDraft();

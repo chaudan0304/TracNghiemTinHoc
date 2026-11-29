@@ -35,6 +35,8 @@ test('every result read scopes the selected school before aggregating or paginat
     'lessonId=lop-4-bai-6&stats=1', 'lessonId=lop-4-bai-6&questionStats=1',
     'type=ranking', 'type=ranking&mode=student&className=4A1',
     'type=student-attempts&studentName=An&className=4A1',
+    'type=attempt-detail&attemptId=' + version,
+    'type=gradebook&grade=4',
     'type=academic-years',
     'type=student-history'
   ]) {
@@ -48,6 +50,9 @@ test('every result read scopes the selected school before aggregating or paginat
         assert.match(query, /school_id/);
         assert.ok(values.includes('school-b'), suffix);
         scopedQueries++;
+      }
+      if (query.includes('WHERE id = ?') && query.includes('FROM quiz_attempts')) {
+        return [{ id: version, lesson_id: 'lop-4-bai-6', student_name: 'An', class_name: '4A1', answers: [], correct_count: 0, total_questions: 20, score: 0 }];
       }
       if (query.includes('AS total,')) return [{ total: 0, avg: 0, max: 0, good_count: 0 }];
       return [];

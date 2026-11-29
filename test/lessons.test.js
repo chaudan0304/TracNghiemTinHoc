@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { createLessonsHandler } from '../api/lessons.js';
+import { createSubmitHandler } from '../api/submit.js';
 import { normalizeNewLessons, normalizeQuestionImageUrl } from '../lib/lesson-input.js';
 import { summarizeQuestionResponses } from '../lib/question-stats.js';
 import { teacherSessionToken } from '../lib/teacher-auth.js';
@@ -283,4 +284,98 @@ test('question images validate safe sources, work with Excel hyperlinked URLs, a
   legacySheet.addRow([3, 'Bài cũ 10 cột', 10, 'Phím nào xóa ký tự?', 'Backspace', 'Shift', 'Ctrl', 'Alt', 'A', '']);
   const legacyImported = await readLessonWorkbook(new File([await legacyBook.xlsx.writeBuffer()], 'cu.xlsx'));
   assert.equal(legacyImported[0].title, 'Bài cũ 10 cột');
+});
+
+test('custom lessons enforce school scoping on creation, listing, management, and submission', async t => {
+  const settings = ['SESSION_SECRET', 'ADMIN_PASSWORD'];
+  const previous = settings.map(name => process.env[name]);
+  t.after(() => {
+    settings.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    });
+  });
+  process.env.SESSION_SECRET = 'school-scope-secret';
+  process.env.ADMIN_PASSWORD = 'school-scope-admin';
+
+  const version = '123e4567-e89b-42d3-a456-426614174023';
+  const stored = new Map();
+  const globalLesson = normalizeNewLessons([{ ...input, title: 'Bài dùng chung' }])[0];
+  stored.set(globalLesson.id, globalLesson);
+
+  const sql = async (parts, ...values) => {
+    const query = parts.join('?');
+    if (query.includes('FROM teacher_accounts')) {
+      return [{ active: true, session_version: version, school_id: 'school-a', classes: ['4A1'], display_name: 'Cô A' }];
+    }
+    if (query.includes('SELECT id FROM quiz_schools')) {
+      return ['school-a', 'school-b'].includes(values[0]) ? [{ id: values[0] }] : [];
+    }
+    if (query.includes('INSERT INTO quiz_lessons')) {
+      const items = JSON.parse(values[0]);
+      const author = values[1];
+      for (const item of items) stored.set(item.id, author ? { ...item, authorUsername: author } : item);
+      return items.map(({ id }) => ({ id }));
+    }
+    if (query.includes('ORDER BY position')) {
+      return [...stored.values()].map(item => ({
+        id: item.id, grade: item.grade, lessonTitle: item.lessonTitle,
+        authorName: item.authorName ?? null, authorUsername: item.authorUsername ?? null,
+        schoolId: item.schoolId ?? null, hidden: Boolean(item.hidden),
+        subjectBadge: item.subjectBadge, timeLimitSeconds: item.timeLimitSeconds,
+        questionCount: item.questions.length
+      }));
+    }
+    if (query.includes('SELECT document AS lesson FROM quiz_lessons')) {
+      const found = stored.get(values[0]);
+      return found ? [{ lesson: found }] : [];
+    }
+    assert.fail('Unexpected query: ' + query);
+  };
+
+  const lessonsHandler = createLessonsHandler(() => sql);
+  const teacherHeaders = { cookie: 'teacher_session=' + teacherSessionToken('gv.a', version) };
+  const adminHeaders = { cookie: 'teacher_session=' + teacherSessionToken('admin') };
+
+  const sendLessons = async (method, url, body, headers = {}) => {
+    const res = response();
+    await lessonsHandler({ method, url, body, headers }, res);
+    return res;
+  };
+
+  // Teacher cannot spoof another school, and created lessons pin to teacher's school
+  assert.equal((await sendLessons('POST', '/api/lessons', { schoolId: 'school-b', lessons: [input] }, teacherHeaders)).code, 403);
+  const createdTeacher = await sendLessons('POST', '/api/lessons', { lessons: [input] }, teacherHeaders);
+  assert.equal(createdTeacher.code, 201);
+  assert.equal(stored.get(createdTeacher.body.ids[0]).schoolId, 'school-a');
+
+  // Admin can scope a lesson strictly to school-b
+  const createdAdmin = await sendLessons('POST', '/api/lessons', {
+    schoolId: 'school-b',
+    lessons: [{ ...input, title: 'Bài riêng trường B' }]
+  }, adminHeaders);
+  assert.equal(createdAdmin.code, 201);
+  assert.equal(stored.get(createdAdmin.body.ids[0]).schoolId, 'school-b');
+
+  // Public homepage listing filters by schoolId cleanly
+  const listA = await sendLessons('GET', '/api/lessons?schoolId=school-a');
+  assert.deepEqual(listA.body.lessons.map(item => item.id).sort(), [createdTeacher.body.ids[0], globalLesson.id].sort());
+  const listB = await sendLessons('GET', '/api/lessons?schoolId=school-b');
+  assert.deepEqual(listB.body.lessons.map(item => item.id).sort(), [createdAdmin.body.ids[0], globalLesson.id].sort());
+  const listNoSchool = await sendLessons('GET', '/api/lessons');
+  assert.deepEqual(listNoSchool.body.lessons.map(item => item.id), [globalLesson.id]);
+
+  // Teacher manage listing excludes private lessons belonging to another school
+  const manageA = await sendLessons('GET', '/api/lessons?manage=1', null, teacherHeaders);
+  assert.equal(manageA.body.lessons.some(item => item.id === createdAdmin.body.ids[0]), false);
+
+  // Submission handler blocks submitting a school-a lesson under school-b
+  const submitHandler = createSubmitHandler(() => sql, async () => {});
+  const badSubmit = response();
+  await submitHandler({
+    method: 'POST',
+    body: { id: version, lessonId: createdTeacher.body.ids[0], schoolId: 'school-b', name: 'Học sinh', className: '4A1', answers: [0] }
+  }, badSubmit);
+  assert.equal(badSubmit.code, 403);
+  assert.equal(badSubmit.body.error, 'SCHOOL_NOT_ALLOWED_FOR_LESSON');
 });

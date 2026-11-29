@@ -128,6 +128,31 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     const attemptsTable = document.getElementById('student-attempts-table');
     const attemptsRows = attemptsTable.tBodies[0];
     const attemptsMore = document.getElementById('student-attempts-more');
+    const attemptDetailDialog = document.getElementById('attempt-detail-dialog');
+    const attemptDetailTitle = document.getElementById('attempt-detail-title');
+    const attemptDetailMeta = document.getElementById('attempt-detail-meta');
+    const attemptDetailFilterAll = document.getElementById('attempt-detail-filter-all');
+    const attemptDetailFilterWrong = document.getElementById('attempt-detail-filter-wrong');
+    const attemptDetailStatus = document.getElementById('attempt-detail-status');
+    const attemptDetailList = document.getElementById('attempt-detail-list');
+
+    const openGradebookBtn = document.getElementById('open-gradebook-btn');
+    const rankingGradebookBtn = document.getElementById('ranking-gradebook-btn');
+    const gradebookDialog = document.getElementById('gradebook-dialog');
+    const gradebookForm = document.getElementById('gradebook-form');
+    const gradebookGrade = document.getElementById('gradebook-grade');
+    const gradebookClass = document.getElementById('gradebook-class');
+    const gradebookScoring = document.getElementById('gradebook-scoring');
+    const gradebookFormat = document.getElementById('gradebook-format');
+    const gradebookLessonCount = document.getElementById('gradebook-lesson-count');
+    const gradebookLessonList = document.getElementById('gradebook-lesson-list');
+    const gradebookSelectAll = document.getElementById('gradebook-select-all');
+    const gradebookClearAll = document.getElementById('gradebook-clear-all');
+    const gradebookStatus = document.getElementById('gradebook-status');
+    const gradebookCancel = document.getElementById('gradebook-cancel');
+    const gradebookSubmit = document.getElementById('gradebook-export-submit');
+    let currentAttemptDetail = null;
+    let attemptDetailFilter = 'all';
 
     const rankStatClasses = document.getElementById('rank-stat-classes');
     const rankStatStudents = document.getElementById('rank-stat-students');
@@ -149,7 +174,10 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     let rawStudentRankings = [];
     let studentRankingRequest = 0;
     let studentRankingLoaded = false;
-    let studentVisibleLimit = 100;
+    let studentRankingOffset = 0;
+    let studentRankingTotal = 0;
+    let studentRankingHasMore = false;
+    let studentRankingSummary = { good: 0, fair: 0, pass: 0, low: 0 };
     const STUDENT_PAGE_SIZE = 100;
     const tableSortCollator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
     let rankingGradeTotals = {};
@@ -167,7 +195,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         if (!['schools', 'accounts'].includes(type)) {
           if (!options.method || options.method === 'GET') {
             target.searchParams.set('schoolId', schoolId);
-            if (academicYear && !['academic-years', 'student-history'].includes(type)) {
+            if (academicYear && !['academic-years', 'student-history', 'attempt-detail'].includes(type)) {
               target.searchParams.set('academicYear', academicYear);
               yearScoped = true;
             }
@@ -213,6 +241,9 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           LESSON_ALREADY_EXISTS: 'Tên hoặc mã bài đã có trong khối. Hãy kiểm tra và đổi tên bài trùng trước khi lưu lại.',
           LESSON_HAS_ATTEMPTS: 'Bài học này đã có học sinh nộp bài nên không thể xóa. Thầy/cô hãy chọn Ẩn bài nếu muốn tạm ẩn khỏi trang học sinh.',
           LESSON_NOT_FOUND: 'Không tìm thấy bài học.',
+          ATTEMPT_NOT_FOUND: 'Không tìm thấy lượt làm bài này.',
+          INVALID_ID: 'Mã lượt làm bài không hợp lệ.',
+          SCHOOL_NOT_ALLOWED_FOR_LESSON: 'Bài học này chỉ dành cho một trường học khác.',
           STUDENT_EDIT_DUPLICATE: 'Lớp này đã có học sinh mang tên đó. Hãy kiểm tra lại họ tên và lớp. Nếu là cùng một em trong cùng lớp, hãy dùng Gộp tên.',
           STUDENT_EDIT_CHANGED: 'Danh sách đã thay đổi. Hãy đóng hộp thoại và tải lại bảng.',
           STUDENT_MERGE_CHANGED: 'Danh sách đã thay đổi. Hãy đóng hộp thoại, tải lại bảng và kiểm tra lại hai tên.',
@@ -314,16 +345,22 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     function resetDashboardResultsState() {
       isRankingLoaded = false;
       studentRankingLoaded = false;
+      studentRankingOffset = 0;
+      studentRankingTotal = 0;
+      studentRankingHasMore = false;
       rawClassRankings = [];
       rawStudentRankings = [];
       allRows = [];
-      for (const dialog of [editDialog, mergeDialog, attemptsDialog]) if (dialog.open) dialog.close();
+      for (const dialog of [editDialog, mergeDialog, attemptsDialog, attemptDetailDialog, gradebookDialog]) {
+        if (dialog?.open) dialog.close();
+      }
       updateClassFilterOptions([]);
     }
 
     const schoolManagement = initializeSchools(api, async () => {
       resetDashboardResultsState();
       await loadAcademicYears(true);
+      await loadLessonList();
       fetchResults(true);
       if (currentTab === 'ranking') fetchRankingData();
       if (currentTab === 'history') loadStudentHistory();
@@ -448,26 +485,46 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       }
     }
 
-    async function fetchStudentRankingData() {
+    async function fetchStudentRankingData(reset = true) {
       const request = ++studentRankingRequest;
-      studentRankingLoaded = false;
-      rawStudentRankings = [];
-      studentsRankingRows.replaceChildren();
-      studentScoreSummary.hidden = true;
+      if (reset) {
+        studentRankingLoaded = false;
+        studentRankingOffset = 0;
+        studentRankingTotal = 0;
+        studentRankingHasMore = false;
+        rawStudentRankings = [];
+        studentsRankingRows.replaceChildren();
+        rankingStudentsMoreBtn.hidden = true;
+        studentScoreSummary.hidden = true;
+      } else {
+        rankingStudentsMoreBtn.disabled = true;
+      }
       try {
         rankingStatus.textContent = 'Đang tải bảng vàng học sinh...';
-        const selectedClass = rankingClassSelect.value;
-        const url = selectedClass && selectedClass !== 'ALL'
-          ? `/api/teacher?type=ranking&mode=student&className=${encodeURIComponent(selectedClass)}`
-          : '/api/teacher?type=ranking&mode=student';
-        const data = await api(url);
+        const params = new URLSearchParams({
+          type: 'ranking',
+          mode: 'student',
+          offset: String(studentRankingOffset),
+          limit: String(STUDENT_PAGE_SIZE),
+          grade: rankingGradeFilter.value,
+          className: rankingClassSelect.value || 'ALL',
+          search: rankingSearchInput.value.trim()
+        });
+        const data = await api(`/api/teacher?${params}`);
         if (request !== studentRankingRequest || rankingMode !== 'students') return;
-        rawStudentRankings = data.students || [];
+        const pageStudents = data.students || [];
+        rawStudentRankings = reset ? pageStudents : [...rawStudentRankings, ...pageStudents];
+        studentRankingOffset += pageStudents.length;
+        studentRankingTotal = Number(data.total ?? rawStudentRankings.length);
+        studentRankingHasMore = Boolean(data.hasMore);
+        if (data.summary) studentRankingSummary = data.summary;
         studentRankingLoaded = true;
         renderStudentsTable();
       } catch (err) {
         if (request !== studentRankingRequest || rankingMode !== 'students') return;
         rankingStatus.textContent = 'Lỗi tải danh sách học sinh: ' + err.message;
+      } finally {
+        if (request === studentRankingRequest) rankingStudentsMoreBtn.disabled = false;
       }
     }
 
@@ -575,22 +632,8 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       classTableSort.apply();
     }
 
-    function getSortedStudentRows() {
-      const selectedGrade = rankingGradeFilter.value;
-      const keyword = normalizeSearch(rankingSearchInput.value.trim());
-
-      const filtered = rawStudentRankings.filter(s => {
-        if (selectedGrade !== 'ALL') {
-          const g = getGrade(s.class_name);
-          if (g !== selectedGrade) return false;
-        }
-        if (keyword && (!s.student_name || !normalizeSearch(s.student_name).includes(keyword))) {
-          return false;
-        }
-        return true;
-      });
-
-      const rows = filtered.map((student, index) => {
+    function getSortedStudentRows(sourceStudents = rawStudentRankings) {
+      const rows = sourceStudents.map((student, index) => {
         const total = getTotalLessons(student.class_name);
         return {
           student,
@@ -612,46 +655,38 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       return studentTableSort.order(rows, row => row);
     }
 
-    function renderStudentScoreSummary(rows) {
-      const counts = studentScoreLevels.map(() => 0);
-      for (const row of rows) {
-        const score = Number(row.student.avg_score);
-        const level = studentScoreLevels.findIndex(entry => score >= entry.min);
-        counts[level] += 1;
-      }
-
+    function renderStudentScoreSummary() {
+      const keys = ['good', 'fair', 'pass', 'low'];
       studentScoreLevels.forEach((entry, index) => {
-        entry.countElement.textContent = counts[index];
+        entry.countElement.textContent = studentRankingSummary?.[keys[index]] ?? 0;
       });
-      studentScoreSummaryTotal.textContent = `Tổng cộng ${rows.length} học sinh theo bộ lọc hiện tại.`;
+      studentScoreSummaryTotal.textContent = `Tổng cộng ${studentRankingTotal} học sinh theo bộ lọc hiện tại.`;
       studentScoreSummary.hidden = false;
     }
 
-    function renderStudentsTable(resetLimit = true) {
+    function renderStudentsTable() {
       if (rankingMode !== 'students' || !studentRankingLoaded) return;
-      if (resetLimit) studentVisibleLimit = STUDENT_PAGE_SIZE;
-      const filtered = getSortedStudentRows();
-      renderStudentScoreSummary(filtered);
+      const ordered = getSortedStudentRows();
+      renderStudentScoreSummary();
       studentsRankingRows.replaceChildren();
 
-      if (!filtered.length) {
+      if (!ordered.length) {
         rankingStudentsMoreBtn.hidden = true;
-        rankingStatus.textContent = rawStudentRankings.length
+        rankingStatus.textContent = (rankingClassSelect.value !== 'ALL' || rankingGradeFilter.value !== 'ALL' || rankingSearchInput.value.trim())
           ? 'Không tìm thấy học sinh nào phù hợp bộ lọc.'
           : 'Chưa có dữ liệu học sinh nộp bài.';
         return;
       }
-      const visible = filtered.slice(0, studentVisibleLimit);
-      rankingStudentsMoreBtn.hidden = visible.length >= filtered.length;
-      rankingStatus.textContent = visible.length < filtered.length
-        ? `Hiển thị ${visible.length} / ${filtered.length} học sinh trong bảng vàng.`
-        : `Hiển thị bảng vàng ${filtered.length} học sinh.`;
+      rankingStudentsMoreBtn.hidden = !studentRankingHasMore;
+      rankingStatus.textContent = studentRankingHasMore
+        ? `Hiển thị ${ordered.length} / ${studentRankingTotal} học sinh trong bảng vàng. Sắp xếp áp dụng cho danh sách đã tải.`
+        : `Hiển thị bảng vàng ${ordered.length} học sinh.`;
       const studentsPerClass = new Map();
       for (const student of rawStudentRankings) {
         studentsPerClass.set(student.class_name, (studentsPerClass.get(student.class_name) || 0) + 1);
       }
 
-      visible.forEach(row => {
+      ordered.forEach(row => {
         const s = row.student;
         const tr = document.createElement('tr');
         const totalLessons = getTotalLessons(s.class_name);
@@ -665,7 +700,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
                 aria-label="Sửa thông tin ${escapeHtml(s.student_name)}, lớp ${escapeHtml(s.class_name)}">Sửa</button>
               ${teacherIdentity.role === 'admin' ? `<button type="button" class="student-row-action" data-merge-student aria-haspopup="dialog"
                 aria-label="Gộp tên ${escapeHtml(s.student_name)}, lớp ${escapeHtml(s.class_name)}"
-                ${studentsPerClass.get(s.class_name) < 2 ? 'hidden' : ''}>Gộp tên</button>` : ''}
+                ${!studentRankingHasMore && studentsPerClass.get(s.class_name) < 2 ? 'hidden' : ''}>Gộp tên</button>` : ''}
             </div>` : ''}
           </td>
           <td class="student-class-cell">
@@ -778,21 +813,43 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       }
     });
 
-    function openStudentMerge(student) {
+    async function openStudentMerge(student) {
       mergeSource = student;
       const yearScope = academicYearLabel() ? ` (${academicYearLabel().toLowerCase()})` : '';
       mergeSourceLabel.textContent = `Chuyển ${student.total_attempts} lượt làm${yearScope} của “${student.student_name}” (lớp ${student.class_name}) sang tên thầy/cô chọn. Điểm và đáp án của từng lượt được giữ nguyên.`;
-      const classmates = rawStudentRankings
+      mergeTarget.replaceChildren(new Option('Chọn tên đúng…', ''));
+      mergeFeedback.hidden = true;
+      mergeSubmit.disabled = true;
+
+      let pool = rawStudentRankings;
+      if (studentRankingHasMore) {
+        mergeTarget.disabled = true;
+        mergeStatus.textContent = 'Đang tải danh sách học sinh cùng lớp…';
+        mergeDialog.showModal();
+        try {
+          const data = await api(`/api/teacher?type=ranking&mode=student&className=${encodeURIComponent(student.class_name)}`);
+          pool = data.students || [];
+          mergeStatus.textContent = '';
+        } catch (error) {
+          mergeStatus.textContent = error.message;
+          pool = rawStudentRankings;
+        } finally {
+          mergeTarget.disabled = false;
+        }
+      } else {
+        mergeStatus.textContent = '';
+        mergeDialog.showModal();
+      }
+
+      const classmates = pool
         .filter(item => item.class_name === student.class_name && item.student_name !== student.student_name)
         .sort((a, b) => tableSortCollator.compare(a.student_name, b.student_name));
-      mergeTarget.replaceChildren(new Option('Chọn tên đúng…', ''));
       for (const item of classmates) {
         mergeTarget.append(new Option(`${item.student_name} (${item.total_attempts} lượt)`, item.student_name));
       }
-      mergeStatus.textContent = '';
-      mergeFeedback.hidden = true;
-      mergeSubmit.disabled = true;
-      mergeDialog.showModal();
+      if (!classmates.length && !mergeStatus.textContent) {
+        mergeStatus.textContent = 'Không tìm thấy học sinh nào khác trong cùng lớp.';
+      }
     }
 
     mergeTarget.addEventListener('change', () => {
@@ -876,6 +933,16 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
               new Date(attempt.submitted_at).toLocaleString('vi-VN')
             ];
             for (const value of values) row.insertCell().textContent = value;
+            const detailCell = row.insertCell();
+            detailCell.style.textAlign = 'center';
+            const detailBtn = document.createElement('button');
+            detailBtn.type = 'button';
+            detailBtn.className = 'btn btn-secondary btn-compact';
+            detailBtn.textContent = 'Xem bài';
+            detailBtn.setAttribute('aria-haspopup', 'dialog');
+            detailBtn.disabled = !attempt.id;
+            detailBtn.addEventListener('click', () => showAttemptDetail(attempt.id));
+            detailCell.append(detailBtn);
           }
           attemptTableSort.apply();
           const loaded = attemptsRows.rows.length;
@@ -898,25 +965,145 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       loadPage();
     }
 
+    function renderAttemptDetailList() {
+      attemptDetailList.replaceChildren();
+      if (!currentAttemptDetail) return;
+      const items = currentAttemptDetail.items || [];
+      const wrongCount = items.filter(item => !item.isCorrect).length;
+      attemptDetailFilterAll.textContent = `Tất cả (${items.length})`;
+      attemptDetailFilterWrong.textContent = `Câu sai / bỏ trống (${wrongCount})`;
+      attemptDetailFilterAll.classList.toggle('active', attemptDetailFilter === 'all');
+      attemptDetailFilterWrong.classList.toggle('active', attemptDetailFilter === 'wrong');
+      attemptDetailFilterAll.setAttribute('aria-pressed', String(attemptDetailFilter === 'all'));
+      attemptDetailFilterWrong.setAttribute('aria-pressed', String(attemptDetailFilter === 'wrong'));
+
+      if (currentAttemptDetail.lessonMissing) {
+        attemptDetailStatus.textContent = 'Không tìm thấy nội dung bài học gốc (có thể bài học đã bị xóa) nên chỉ xem được điểm tổng kết.';
+        return;
+      }
+
+      const visible = attemptDetailFilter === 'wrong'
+        ? items.filter(item => !item.isCorrect)
+        : items;
+
+      if (!visible.length) {
+        attemptDetailStatus.textContent = 'Học sinh trả lời đúng toàn bộ câu hỏi trong lượt này!';
+        return;
+      }
+      attemptDetailStatus.textContent = `Hiển thị ${visible.length} / ${items.length} câu hỏi.`;
+
+      for (const item of visible) {
+        const card = document.createElement('article');
+        card.className = `attempt-detail-card${item.isCorrect ? '' : ' is-wrong'}`;
+
+        const header = document.createElement('div');
+        header.className = 'attempt-detail-header';
+        const title = document.createElement('span');
+        title.textContent = `Câu ${item.questionIndex + 1}. ${item.question}`;
+        const badge = document.createElement('span');
+        badge.className = `badge ${item.isCorrect ? 'badge-excellent' : item.selectedIndex === null ? 'badge-pass' : 'badge-low'}`;
+        badge.textContent = item.isCorrect ? '✓ Đúng' : item.selectedIndex === null ? '○ Bỏ trống' : '✕ Sai';
+        header.append(title, badge);
+        card.append(header);
+
+        if (item.imageUrl) {
+          const img = document.createElement('img');
+          img.className = 'question-stat-image';
+          img.src = item.imageUrl;
+          img.alt = `Hình minh họa câu ${item.questionIndex + 1}`;
+          img.loading = 'lazy';
+          card.append(img);
+        }
+
+        const options = document.createElement('div');
+        options.className = 'attempt-detail-options';
+        item.options.forEach((optText, idx) => {
+          const line = document.createElement('div');
+          line.className = 'attempt-detail-option';
+          const isChosen = item.selectedIndex === idx;
+          const isRight = item.correctIndex === idx;
+          if (isRight) line.classList.add('is-correct');
+          else if (isChosen) line.classList.add('is-selected-wrong');
+          const tags = [];
+          if (isChosen) tags.push('Em chọn');
+          if (isRight) tags.push('Đáp án đúng');
+          line.textContent = `${'ABCD'[idx]}. ${optText}${tags.length ? ` (${tags.join(' · ')})` : ''}`;
+          options.append(line);
+        });
+        card.append(options);
+
+        if (item.explanation) {
+          const exp = document.createElement('p');
+          exp.className = 'attempt-detail-explanation';
+          exp.textContent = `💡 ${item.explanation}`;
+          card.append(exp);
+        }
+        attemptDetailList.append(card);
+      }
+    }
+
+    attemptDetailFilterAll.addEventListener('click', () => {
+      attemptDetailFilter = 'all';
+      renderAttemptDetailList();
+    });
+    attemptDetailFilterWrong.addEventListener('click', () => {
+      attemptDetailFilter = 'wrong';
+      renderAttemptDetailList();
+    });
+
+    async function showAttemptDetail(attemptId) {
+      if (!attemptId) return;
+      currentAttemptDetail = null;
+      attemptDetailFilter = 'all';
+      attemptDetailTitle.textContent = 'Đang tải chi tiết bài làm…';
+      attemptDetailMeta.textContent = '';
+      attemptDetailStatus.textContent = 'Đang tải đáp án của học sinh…';
+      attemptDetailList.replaceChildren();
+      const controller = new AbortController();
+      attemptDetailDialog.addEventListener('close', () => controller.abort(), { once: true });
+      attemptDetailDialog.showModal();
+      try {
+        const data = await api(`/api/teacher?type=attempt-detail&attemptId=${encodeURIComponent(attemptId)}`, {
+          signal: controller.signal
+        });
+        if (controller.signal.aborted) return;
+        currentAttemptDetail = data;
+        const attempt = data.attempt;
+        const catalogMatch = lessonCatalog.find(item => item.id === attempt.lessonId);
+        const lessonLabel = catalogMatch ? catalogMatch.title : attempt.lessonTitle;
+        attemptDetailTitle.textContent = `${attempt.studentName} · Lớp ${attempt.className}`;
+        attemptDetailMeta.textContent = [
+          lessonLabel,
+          `Điểm: ${formatScore(attempt.score)} (${attempt.correctCount}/${attempt.totalQuestions} câu đúng)`,
+          `Làm trong: ${formatDuration(attempt.timeTakenSeconds)}`,
+          `Nộp lúc: ${new Date(attempt.submittedAt).toLocaleString('vi-VN')}`
+        ].join('  •  ');
+        renderAttemptDetailList();
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          attemptDetailStatus.textContent = error.message;
+        }
+      }
+    }
+
     // Ranking Event Listeners
     rankingGradeFilter.addEventListener('change', () => {
       updateRankingSummaryCards(rankingGradeFilter.value);
       if (rankingMode === 'classes') renderClassesTable();
-      else renderStudentsTable();
+      else fetchStudentRankingData(true);
     });
 
     rankingStudentsMoreBtn.addEventListener('click', () => {
-      studentVisibleLimit += STUDENT_PAGE_SIZE;
-      renderStudentsTable(false);
+      fetchStudentRankingData(false);
     });
 
     rankingClassSelect.addEventListener('change', () => {
-      if (rankingMode === 'students') fetchStudentRankingData();
+      if (rankingMode === 'students') fetchStudentRankingData(true);
     });
 
     rankingSearchInput.addEventListener('input', () => {
       clearTimeout(rankingSearchTimer);
-      rankingSearchTimer = setTimeout(renderStudentsTable, 200);
+      rankingSearchTimer = setTimeout(() => fetchStudentRankingData(true), 250);
     });
 
     rankingRefreshBtn.addEventListener('click', () => {
@@ -1027,7 +1214,28 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
             'Bảng xếp hạng tiến độ các lớp', allGrades ? 'Toàn trường' : `Khối ${selectedGrade}`, lines);
         } else {
           const selectedClass = rankingClassSelect.value;
-          const filtered = getSortedStudentRows();
+          let filtered;
+          if (studentRankingHasMore) {
+            const allStudents = [];
+            for (let page = 0; ; page += STUDENT_PAGE_SIZE) {
+              const params = new URLSearchParams({
+                type: 'ranking',
+                mode: 'student',
+                offset: String(page),
+                limit: String(STUDENT_PAGE_SIZE),
+                grade: rankingGradeFilter.value,
+                className: selectedClass || 'ALL',
+                search: rankingSearchInput.value.trim()
+              });
+              const pageData = await api(`/api/teacher?${params}`);
+              const chunk = pageData.students || [];
+              allStudents.push(...chunk);
+              if (!pageData.hasMore || !chunk.length) break;
+            }
+            filtered = getSortedStudentRows(allStudents);
+          } else {
+            filtered = getSortedStudentRows();
+          }
 
           const lines = [
             ['Hạng', 'Họ và tên', 'Lớp', 'Khối', 'Số bài hoàn thành', 'Tổng số bài khối', 'Tiến độ (%)', 'Tổng lượt làm', 'Điểm trung bình', 'Điểm cao nhất', 'Thời gian làm TB', 'Lần nộp gần nhất'],
@@ -1102,11 +1310,16 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     }
 
     async function loadLessonList() {
-      const data = await api('/api/lessons?manage=1');
+      const schoolParam = teacherIdentity?.role === 'admin' && schoolManagement.id
+        ? `&schoolId=${encodeURIComponent(schoolManagement.id)}`
+        : '';
+      const data = await api(`/api/lessons?manage=1${schoolParam}`);
       const active = data.lessons.filter(lesson => !lesson.hidden && !lesson.replacedByLessonId);
       const previous = data.lessons.filter(lesson => lesson.replacedByLessonId);
       lessonCatalog = [...active, ...previous].map(lesson => ({
         id: lesson.id, grade: String(lesson.grade),
+        previous: Boolean(lesson.replacedByLessonId),
+        schoolId: lesson.schoolId ?? null,
         title: lessonDisplayTitle(lesson) + (lesson.replacedByLessonId ? ' (Bộ cũ)' : '')
       }));
       renderLessonOptions();
@@ -1118,6 +1331,11 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       remove: id => api(`/api/lessons?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
       listManaged: () => api('/api/lessons?manage=1'),
       loadOne: id => api(`/api/lessons?id=${encodeURIComponent(id)}&edit=1`),
+      getScope: () => ({
+        role: teacherIdentity?.role,
+        schoolId: teacherIdentity?.schoolId || schoolManagement.id,
+        schools: schoolManagement.list
+      }),
       refresh: async () => {
         isRankingLoaded = false;
         studentRankingLoaded = false;
@@ -1296,6 +1514,17 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         tdTime.textContent = new Date(r.submitted_at).toLocaleString('vi-VN');
 
         tr.append(tdIdx, tdName, tdClass, tdCorrect, tdScore, tdBadge, tdDuration, tdTime);
+        const tdDetail = document.createElement('td');
+        tdDetail.style.textAlign = 'center';
+        const detailBtn = document.createElement('button');
+        detailBtn.type = 'button';
+        detailBtn.className = 'btn btn-secondary btn-compact';
+        detailBtn.textContent = 'Xem bài';
+        detailBtn.setAttribute('aria-haspopup', 'dialog');
+        detailBtn.disabled = !r.id;
+        detailBtn.addEventListener('click', () => showAttemptDetail(r.id));
+        tdDetail.append(detailBtn);
+        tr.append(tdDetail);
         if (teacherIdentity?.role === 'admin') {
           const tdAction = document.createElement('td');
           tdAction.setAttribute('data-edit-mode', '');
@@ -1390,6 +1619,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     async function showDashboard(identity) {
       teacherIdentity = identity;
       await schoolManagement.load(identity);
+      loadManagedLessons.syncScopeOptions?.('');
       await loadAcademicYears(false);
       tabAccountsBtn.hidden = identity.role !== 'admin';
       tabHistoryBtn.hidden = identity.role !== 'admin';
@@ -1640,6 +1870,155 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       } finally {
         exportBtn.disabled = false;
         exportBtn.textContent = '📥 Xuất file';
+      }
+    });
+
+    function shortLessonHeader(lesson) {
+      const text = lesson.lessonTitle || lessonDisplayTitle(lesson);
+      return text.length > 34 ? text.slice(0, 33).trimEnd() + '…' : text;
+    }
+
+    function updateGradebookLessonCount() {
+      const checked = gradebookLessonList.querySelectorAll('input[type="checkbox"]:checked').length;
+      const total = gradebookLessonList.querySelectorAll('input[type="checkbox"]').length;
+      gradebookLessonCount.textContent = `Chọn bài học đưa vào sổ điểm (${checked}/${total} bài):`;
+      gradebookSubmit.disabled = checked === 0;
+    }
+
+    function renderGradebookClasses() {
+      const selectedGrade = gradebookGrade.value;
+      const previous = gradebookClass.value;
+      const classSet = new Set();
+      for (const item of rawClassRankings) {
+        if (getGrade(item.class_name) === selectedGrade) classSet.add(item.class_name);
+      }
+      if (teacherIdentity?.classes) {
+        for (const cls of teacherIdentity.classes) {
+          if (getGrade(cls) === selectedGrade) classSet.add(cls);
+        }
+      }
+      const sorted = [...classSet].sort((a, b) => tableSortCollator.compare(a, b));
+      gradebookClass.replaceChildren(new Option(allClassesLabel(), 'ALL'));
+      for (const cls of sorted) gradebookClass.add(new Option(`Lớp ${cls}`, cls));
+      if (sorted.includes(previous)) gradebookClass.value = previous;
+    }
+
+    function renderGradebookLessons() {
+      const selectedGrade = gradebookGrade.value;
+      const lessons = lessonCatalog.filter(lesson => lesson.grade === selectedGrade && !lesson.previous);
+      gradebookLessonList.replaceChildren();
+      for (const lesson of lessons) {
+        const label = document.createElement('label');
+        label.className = 'gradebook-lesson-item';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = lesson.id;
+        box.checked = true;
+        box.addEventListener('change', updateGradebookLessonCount);
+        const span = document.createElement('span');
+        span.textContent = lesson.title;
+        label.append(box, span);
+        gradebookLessonList.append(label);
+      }
+      updateGradebookLessonCount();
+      renderGradebookClasses();
+    }
+
+    async function openGradebookDialog(preferredGrade) {
+      gradebookStatus.textContent = '';
+      if (['3', '4', '5'].includes(String(preferredGrade))) {
+        gradebookGrade.value = String(preferredGrade);
+      }
+      if (!isRankingLoaded) {
+        gradebookStatus.textContent = 'Đang tải danh sách lớp…';
+        try {
+          const data = await api('/api/teacher?type=ranking');
+          rawClassRankings = data.classes || [];
+          rankingGradeTotals = data.gradeTotals || {};
+          isRankingLoaded = true;
+          gradebookStatus.textContent = '';
+        } catch (error) {
+          gradebookStatus.textContent = 'Không tải được danh sách lớp: ' + error.message;
+        }
+      }
+      renderGradebookLessons();
+      if (currentTab === 'lessons' && classFilter.value !== 'ALL' &&
+          [...gradebookClass.options].some(opt => opt.value === classFilter.value)) {
+        gradebookClass.value = classFilter.value;
+      } else if (currentTab === 'ranking' && rankingMode === 'students' && rankingClassSelect.value !== 'ALL' &&
+          [...gradebookClass.options].some(opt => opt.value === rankingClassSelect.value)) {
+        gradebookClass.value = rankingClassSelect.value;
+      }
+      gradebookDialog.showModal();
+    }
+
+    openGradebookBtn.addEventListener('click', () => openGradebookDialog(lessonGrade.value));
+    rankingGradebookBtn.addEventListener('click', () => {
+      openGradebookDialog(rankingGradeFilter.value !== 'ALL' ? rankingGradeFilter.value : lessonGrade.value);
+    });
+    gradebookGrade.addEventListener('change', renderGradebookLessons);
+    gradebookCancel.addEventListener('click', () => gradebookDialog.close());
+    gradebookSelectAll.addEventListener('click', () => {
+      for (const box of gradebookLessonList.querySelectorAll('input[type="checkbox"]')) box.checked = true;
+      updateGradebookLessonCount();
+    });
+    gradebookClearAll.addEventListener('click', () => {
+      for (const box of gradebookLessonList.querySelectorAll('input[type="checkbox"]')) box.checked = false;
+      updateGradebookLessonCount();
+    });
+
+    gradebookForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const selectedIds = [...gradebookLessonList.querySelectorAll('input[type="checkbox"]:checked')].map(box => box.value);
+      if (!selectedIds.length) {
+        gradebookStatus.textContent = 'Hãy chọn ít nhất 1 bài học.';
+        return;
+      }
+      const grade = gradebookGrade.value;
+      const selectedClass = gradebookClass.value;
+      const scoring = gradebookScoring.value;
+      const format = gradebookFormat.value;
+      gradebookSubmit.disabled = true;
+      gradebookStatus.textContent = 'Đang tổng hợp sổ điểm…';
+      try {
+        const params = new URLSearchParams({
+          type: 'gradebook',
+          grade,
+          scoring,
+          className: selectedClass,
+          lessonIds: selectedIds.join(',')
+        });
+        const data = await api(`/api/teacher?${params}`);
+        const lessons = data.lessons || [];
+        const students = data.students || [];
+        const headers = ['STT', 'Họ và tên', 'Lớp', 'Số bài đã làm', 'Điểm TB', ...lessons.map(shortLessonHeader)];
+        const lines = [
+          headers,
+          ...students.map((student, index) => [
+            index + 1,
+            student.studentName,
+            student.className,
+            student.completedCount,
+            student.averageScore == null ? '' : exportScore(student.averageScore, format),
+            ...lessons.map(lesson => {
+              const score = student.scores[lesson.id];
+              return score === undefined ? '' : exportScore(score, format);
+            })
+          ])
+        ];
+        const scope = [
+          `Khối ${grade}`,
+          selectedClass !== 'ALL' ? `Lớp ${selectedClass}` : allClassesLabel(),
+          scoring === 'latest' ? 'Lần nộp gần nhất' : 'Điểm cao nhất',
+          `${lessons.length} bài`
+        ].join(' · ');
+        const suffix = selectedClass !== 'ALL' ? `_Lop_${selectedClass}` : `_Khoi_${grade}`;
+        await downloadReport(format, `So_Diem_Tong_Hop${suffix}`, 'Sổ điểm tổng hợp nhiều bài', scope, lines);
+        gradebookStatus.textContent = `Đã xuất sổ điểm ${students.length} học sinh (${lessons.length} bài).`;
+      } catch (error) {
+        gradebookStatus.textContent = 'Lỗi xuất sổ điểm: ' + error.message;
+      } finally {
+        updateGradebookLessonCount();
       }
     });
 

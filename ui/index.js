@@ -11,8 +11,11 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
     const pendingSyncBanner = document.getElementById('pending-sync-banner');
     const pendingSyncText = document.getElementById('pending-sync-text');
     const pendingSyncBtn = document.getElementById('pending-sync-btn');
+    const homeSchool = document.getElementById('home-school');
+    const LAST_SCHOOL_KEY = 'quiz-last-school-id';
     let loadedLessons = [];
     let currentGrade = 'all';
+    let homeSchools = [];
 
     async function syncPendingQueue() {
       const queued = readPendingSubmissions();
@@ -54,7 +57,39 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
       statusBadge.textContent = 'Chưa xác nhận được trạng thái lưu trữ.';
     }
 
+    async function loadHomeSchools() {
+      try {
+        const res = await fetch('/api/schools', { cache: 'no-store' });
+        if (!res.ok) throw new Error('SCHOOL_LOAD_FAILED');
+        homeSchools = (await res.json()).schools || [];
+        homeSchool.replaceChildren();
+        if (!homeSchools.length) {
+          homeSchool.add(new Option('Chưa có trường học', ''));
+          homeSchool.disabled = true;
+          return;
+        }
+        for (const school of homeSchools) {
+          homeSchool.add(new Option(school.name, school.id));
+        }
+        let stored = '';
+        try { stored = localStorage.getItem(LAST_SCHOOL_KEY) || ''; } catch {}
+        const matched = homeSchools.find(school => school.id === stored) || homeSchools[0];
+        homeSchool.value = matched.id;
+        homeSchool.disabled = false;
+        try { localStorage.setItem(LAST_SCHOOL_KEY, matched.id); } catch {}
+      } catch {
+        homeSchool.replaceChildren(new Option('Bài học dùng chung toàn hệ thống', ''));
+        homeSchool.disabled = true;
+      }
+    }
+
+    homeSchool.addEventListener('change', () => {
+      try { if (homeSchool.value) localStorage.setItem(LAST_SCHOOL_KEY, homeSchool.value); } catch {}
+      loadLessons();
+    });
+
     retryButton.addEventListener('click', loadLessons);
+    await loadHomeSchools();
     await loadLessons();
 
     function updateGradeTabCounts() {
@@ -74,7 +109,8 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
       retryButton.disabled = true;
       errorMessage.textContent = '';
       try {
-        const response = await fetch('/api/lessons');
+        const schoolQuery = homeSchool.value ? `?schoolId=${encodeURIComponent(homeSchool.value)}` : '';
+        const response = await fetch(`/api/lessons${schoolQuery}`);
         if (!response.ok) {
           const payload = await response.json().catch(() => ({}));
           if (payload.error === 'STORAGE_NOT_CONFIGURED') {
@@ -123,13 +159,22 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
         card.href = `/quiz?bai=${encodeURIComponent(lesson.id)}`;
 
         const top = document.createElement('div');
+        const tags = document.createElement('div');
+        tags.className = 'card-tags';
         const tag = document.createElement('div');
         tag.className = 'tag';
         tag.textContent = lesson.subjectBadge || 'TIN HỌC TIỂU HỌC';
+        tags.append(tag);
+        if (lesson.schoolId) {
+          const schoolBadge = document.createElement('div');
+          schoolBadge.className = 'tag tag-school';
+          schoolBadge.textContent = '🏫 Riêng trường';
+          tags.append(schoolBadge);
+        }
 
         const title = document.createElement('h2');
         title.textContent = lessonDisplayTitle(lesson);
-        top.append(tag, title);
+        top.append(tags, title);
 
         const bottom = document.createElement('div');
         const meta = document.createElement('div');

@@ -44,6 +44,7 @@ async function initializeQuiz() {
         }
         schoolSelect.disabled = !schools.length;
         status.textContent = schools.length ? '' : 'Chưa có trường đang nhận bài. Em hãy báo giáo viên.';
+        if (typeof applyLessonSchoolLock === 'function') applyLessonSchoolLock();
         if (typeof refreshDraftBanner === 'function') refreshDraftBanner();
       } catch {
         status.textContent = 'Không tải được trường học. Em hãy kiểm tra kết nối và tải lại.';
@@ -70,6 +71,22 @@ async function initializeQuiz() {
       location.replace(updatedUrl.href);
       return;
     }
+    function applyLessonSchoolLock() {
+      if (!lesson?.schoolId || !schools.length) return;
+      const targetSchool = schools.find(item => item.id === lesson.schoolId);
+      const schoolStatus = document.getElementById('school-load-status');
+      if (targetSchool) {
+        schoolSelect.replaceChildren(new Option(targetSchool.name, targetSchool.id));
+        schoolSelect.value = targetSchool.id;
+        schoolSelect.disabled = true;
+        schoolStatus.textContent = `🏫 Bài học dành riêng cho ${targetSchool.name}.`;
+      } else {
+        schoolSelect.replaceChildren(new Option('Trường chưa mở nhận bài', ''));
+        schoolSelect.disabled = true;
+        schoolStatus.textContent = '⚠️ Bài học này thuộc trường hiện chưa mở nhận bài.';
+      }
+    }
+    applyLessonSchoolLock();
     if (!Array.isArray(lesson.questions) || !lesson.questions.length || lesson.questions.some(q => !Array.isArray(q.options))) throw new Error("Dữ liệu câu hỏi không hợp lệ");
     const displayTitle = lessonDisplayTitle(lesson);
     /**
@@ -333,7 +350,8 @@ async function initializeQuiz() {
       const cleanName = nameInput.value.trim();
       const cleanClass = classInput.value.trim().toUpperCase();
       const school = schools.find(item => item.id === schoolSelect.value);
-      if (!school || schoolSelect.disabled) {
+      const schoolLockedValid = Boolean(lesson.schoolId && school && school.id === lesson.schoolId);
+      if (!school || (schoolSelect.disabled && !schoolLockedValid)) {
         showFormError('Em hãy chọn trường học trước khi bắt đầu nhé!');
         schoolSelect.focus();
         return;
