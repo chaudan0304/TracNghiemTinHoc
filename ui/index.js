@@ -1,5 +1,6 @@
 import './compat.js';
 import { lessonDisplayTitle, normalizeSearch } from './lesson-title.js';
+import { flushPendingSubmissions, readPendingSubmissions } from './submission-queue.js';
 (async function initializeHome() {
     const grid = document.getElementById('lessons');
     const tabs = document.querySelectorAll('.tab-btn');
@@ -7,8 +8,41 @@ import { lessonDisplayTitle, normalizeSearch } from './lesson-title.js';
     const errorMessage = document.getElementById('error');
     const retryButton = document.getElementById('retry-lessons');
     const statusBadge = document.getElementById('storage-status');
+    const pendingSyncBanner = document.getElementById('pending-sync-banner');
+    const pendingSyncText = document.getElementById('pending-sync-text');
+    const pendingSyncBtn = document.getElementById('pending-sync-btn');
     let loadedLessons = [];
     let currentGrade = 'all';
+
+    async function syncPendingQueue() {
+      const queued = readPendingSubmissions();
+      if (!queued.length) return;
+      pendingSyncBanner.classList.remove('is-success');
+      pendingSyncBanner.hidden = false;
+      pendingSyncBtn.hidden = true;
+      pendingSyncText.textContent = `📤 Đang gửi lại ${queued.length} kết quả bị gián đoạn trước đó...`;
+      const flushResult = await flushPendingSubmissions();
+      const succeeded = flushResult.succeeded;
+      const remaining = flushResult.remaining;
+      if (remaining.length) {
+        pendingSyncBanner.classList.remove('is-success');
+        pendingSyncText.textContent = `⚠️ Còn ${remaining.length} kết quả chưa gửi được do mất kết nối.`;
+        pendingSyncBtn.hidden = false;
+        pendingSyncBtn.disabled = false;
+      } else if (succeeded.length) {
+        pendingSyncBanner.classList.add('is-success');
+        pendingSyncText.textContent = `✅ Đã tự động gửi lại ${succeeded.length} kết quả bị gián đoạn trước đó.`;
+        pendingSyncBtn.hidden = true;
+      } else {
+        pendingSyncBanner.hidden = true;
+      }
+    }
+    pendingSyncBtn.addEventListener('click', () => {
+      pendingSyncBtn.disabled = true;
+      syncPendingQueue();
+    });
+    window.addEventListener('online', syncPendingQueue);
+    syncPendingQueue();
 
     // Kiểm tra trạng thái máy chủ
     try {

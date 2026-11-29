@@ -28,6 +28,8 @@ Nguồn đối chiếu: [SGK Tin học 3](https://taphuan.nxbgd.vn/tap-huan/doc-
 
 Các tệp `lesson-bank.py`, `lesson_bank_20.py` và `review_bank.py` lưu nguồn biên soạn ban đầu. Lệnh `python lesson-bank.py` tạo lại dữ liệu khởi tạo từ các nguồn này.
 
+Bản câu hỏi lớp 5 gồm 21 bộ, mỗi bộ 20 câu. Câu hỏi biên soạn nằm trong `lessons/grade5-revised-bank.txt`; bài luyện Scratch và các đề ghép được dựng trong `scripts/grade5-revised-data.mjs`. Chạy `node scripts/publish-grade5-revisions.mjs` sau khi nạp ngân hàng ban đầu để thêm bản mới. Bản cũ dùng cho thống kê riêng, còn tiến độ tính hai bản như cùng một bài.
+
 ## Cách thêm bài học mới
 
 Đăng nhập trang **Giáo viên** và mở **Thêm bài học**. Nếu tài khoản có nút chuyển chế độ, hãy chọn **Chỉnh sửa** trước.

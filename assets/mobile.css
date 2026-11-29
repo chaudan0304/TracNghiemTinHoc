@@ -1,28 +1,78 @@
 [hidden] { display: none !important; }
 
 @media (max-width: 640px) {
-  header { flex-wrap: wrap; }
+  body { overflow-x: hidden; }
+  header { flex-wrap: wrap; gap: 10px 12px; }
   main { min-width: 0; max-width: 100%; }
   main .grid { grid-template-columns: minmax(0, 1fr); }
-  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  main .card { min-width: 0; padding: 14px; }
-  .nav-tabs, .pill-group { flex-wrap: wrap; }
-  .tab-btn, .pill-btn { white-space: normal; }
-  .toolbar .filter-group { width: 100%; }
-  .toolbar .filter-item { flex: 1 1 100%; min-width: 0; }
-  .toolbar .filter-item input, .toolbar .filter-item select,
-  #lesson-grade, #lesson-search, #lesson-select {
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .stat-card { padding: 12px; border-radius: 12px; min-width: 0; }
+  .stat-title { font-size: 0.72rem; letter-spacing: 0.2px; }
+  .stat-value { font-size: 1.35rem; line-height: 1.25; overflow-wrap: anywhere; }
+  #rank-stat-top-class { font-size: 0.98rem !important; }
+  main .card { min-width: 0; padding: 14px; border-radius: 16px; }
+  dialog { padding: 14px !important; }
+  .nav-tabs { flex-wrap: wrap; gap: 8px; margin-bottom: 16px; padding-bottom: 10px; }
+  .tab-btn {
+    white-space: normal;
+    font-size: 0.9rem;
+    padding: 8px 12px;
+    flex: 1 1 calc(50% - 4px);
+    justify-content: center;
+    text-align: center;
+  }
+  .pill-group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pill-btn { white-space: normal; padding: 8px 10px; font-size: 0.85rem; text-align: center; }
+  .toolbar { gap: 10px; margin-bottom: 16px; padding-bottom: 14px; }
+  .toolbar .filter-group { width: 100%; gap: 10px; }
+  .toolbar-actions { flex-direction: column; align-items: stretch; }
+  .toolbar-actions .btn,
+  .toolbar-actions .export-controls { width: 100%; flex: none; }
+  .toolbar .filter-item,
+  .school-toolbar,
+  .school-toolbar-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .toolbar .filter-item label,
+  .school-toolbar label { margin-bottom: 2px; }
+  .toolbar .filter-item input,
+  .toolbar .filter-item select,
+  .school-toolbar select,
+  #lesson-grade,
+  #lesson-search,
+  #lesson-select {
     width: 100%;
     min-width: 0;
     max-width: 100%;
   }
-  input, select, textarea { font-size: 16px !important; }
-  button, .btn, .btn-start { min-height: 44px; }
+  .lesson-draft-actions { width: 100%; }
+  .lesson-draft-actions .btn { flex: 1 1 auto; }
+  .lesson-image-preview { max-width: 100%; }
+  .managed-lesson-meta { min-width: 0; flex: 1 1 100%; }
+  .managed-lesson-actions { width: 100%; }
+  .managed-lesson-actions .btn,
+  .managed-lesson-actions .btn-danger { flex: 1 1 auto; min-height: 44px; }
+  #view-create .lesson-editor-actions .btn { flex: 1 1 auto; }
+  #school-form { flex-direction: column; align-items: stretch; }
+  #school-form .form-group { flex: none; width: 100%; }
+  #school-form .btn { width: 100%; }
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea { font-size: 16px !important; }
+  button, .btn, .btn-start, .back-link, .teacher-link { min-height: 44px; }
   .table-responsive { max-width: 100%; -webkit-overflow-scrolling: touch; }
-  .table-responsive table { min-width: 650px; }
+  .table-responsive:not(#student-history-table-container) table { min-width: 650px; }
   #classes-table-container table,
   #students-table-container table { min-width: 900px; }
   #screen-quiz .option-card { min-height: 48px; overflow-wrap: break-word; }
   #screen-quiz .option-card > span:last-child { min-width: 0; font-size: 1rem; }
-  #quiz-dots-bar > div { min-width: 0; }
+  #quiz-dots-bar > * { min-width: 0; min-height: 30px; }
 }

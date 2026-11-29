@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { createLessonsHandler } from '../api/lessons.js';
-import { normalizeNewLessons } from '../lib/lesson-input.js';
+import { normalizeNewLessons, normalizeQuestionImageUrl } from '../lib/lesson-input.js';
+import { summarizeQuestionResponses } from '../lib/question-stats.js';
 import { teacherSessionToken } from '../lib/teacher-auth.js';
 import { createLessonTemplate, readLessonWorkbook } from '../ui/lesson-workbook.js';
 
@@ -226,4 +227,60 @@ test('Excel template round-trips rows from multiple lessons and reports an inval
   const lessons = await readLessonWorkbook(await selectedFile());
   assert.deepEqual(lessons.map(lesson => [lesson.grade, lesson.minutes, lesson.questions.length]), [[4, 10, 2], [3, 12, 1]]);
   assert.deepEqual(lessons[0].questions.map(question => question.correctIndex), [0, 1]);
+});
+
+test('question images validate safe sources, work with Excel hyperlinked URLs, and pass through API/stats', async () => {
+  assert.equal(normalizeQuestionImageUrl('https://example.com/scratch.png'), 'https://example.com/scratch.png');
+  assert.equal(normalizeQuestionImageUrl('/images/chuot.png'), '/images/chuot.png');
+  assert.equal(normalizeQuestionImageUrl('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
+  for (const unsafe of [
+    'javascript:alert(1)',
+    'http://example.com/insecure.png',
+    'data:image/svg+xml;base64,PHN2Zz4=',
+    'data:text/html;base64,PGh0bWw+',
+    '/images/../secret.png',
+    'https://user:pass@example.com/a.png'
+  ]) {
+    assert.throws(() => normalizeQuestionImageUrl(unsafe), /Ảnh minh họa/);
+  }
+
+  const [lessonWithImg] = normalizeNewLessons([{
+    ...input,
+    title: 'Bài có hình ảnh',
+    questions: [
+      { ...input.questions[0], imageUrl: 'https://example.com/keyboard.png' },
+      { question: 'Câu không có ảnh?', options: ['Một', 'Hai', 'Ba', 'Bốn'], correctIndex: 1, explanation: '' }
+    ]
+  }]);
+  assert.equal(lessonWithImg.questions[0].imageUrl, 'https://example.com/keyboard.png');
+  assert.equal('imageUrl' in lessonWithImg.questions[1], false);
+
+  const stats = summarizeQuestionResponses(lessonWithImg, []);
+  assert.equal(stats[0].imageUrl, 'https://example.com/keyboard.png');
+  assert.equal('imageUrl' in stats[1], false);
+
+  const handler = createLessonsHandler(() => async () => [{ lesson: lessonWithImg }]);
+  const detail = response();
+  await handler({ method: 'GET', url: '/api/lessons?id=' + lessonWithImg.id }, detail);
+  assert.equal(detail.code, 200);
+  assert.equal(detail.body.questions[0].imageUrl, 'https://example.com/keyboard.png');
+  assert.equal('imageUrl' in detail.body.questions[1], false);
+
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await (await createLessonTemplate()).arrayBuffer());
+  const sheet = workbook.getWorksheet('Câu hỏi');
+  sheet.addRow([
+    4, 'Hình minh họa', 10, 'Đây là biểu tượng nào?', 'Word', 'Paint', 'Scratch', 'Excel',
+    'C', 'Khối lệnh Scratch.',
+    { text: 'https://example.com/cat.png', hyperlink: 'https://example.com/cat.png' }
+  ]);
+  const imported = await readLessonWorkbook(new File([await workbook.xlsx.writeBuffer()], 'hinh.xlsx'));
+  assert.equal(imported[0].questions[0].imageUrl, 'https://example.com/cat.png');
+
+  const legacyBook = new ExcelJS.Workbook();
+  const legacySheet = legacyBook.addWorksheet('Câu hỏi');
+  legacySheet.addRow(['Khối', 'Tên bài', 'Thời gian (phút)', 'Câu hỏi', 'Phương án A', 'Phương án B', 'Phương án C', 'Phương án D', 'Đáp án đúng', 'Giải thích']);
+  legacySheet.addRow([3, 'Bài cũ 10 cột', 10, 'Phím nào xóa ký tự?', 'Backspace', 'Shift', 'Ctrl', 'Alt', 'A', '']);
+  const legacyImported = await readLessonWorkbook(new File([await legacyBook.xlsx.writeBuffer()], 'cu.xlsx'));
+  assert.equal(legacyImported[0].title, 'Bài cũ 10 cột');
 });

@@ -1,7 +1,12 @@
 import './compat.js';
 import { lessonDisplayTitle } from './lesson-title.js';
 import { getScoreLevel } from '../lib/score-levels.js';
-    import { selectIncorrectQuestions } from '../lib/retry-questions.js';
+import { selectIncorrectQuestions } from '../lib/retry-questions.js';
+import { clearQuizDraft, loadQuizDraft, saveQuizDraft } from './quiz-draft.js';
+import {
+  flushPendingSubmissions, postSubmission, readPendingSubmissions,
+  removePendingSubmission, savePendingSubmission
+} from './submission-queue.js';
 function createAttemptId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
@@ -39,6 +44,7 @@ async function initializeQuiz() {
         }
         schoolSelect.disabled = !schools.length;
         status.textContent = schools.length ? '' : 'Chưa có trường đang nhận bài. Em hãy báo giáo viên.';
+        if (typeof refreshDraftBanner === 'function') refreshDraftBanner();
       } catch {
         status.textContent = 'Không tải được trường học. Em hãy kiểm tra kết nối và tải lại.';
         reload.hidden = false;
@@ -58,6 +64,12 @@ async function initializeQuiz() {
     const lessonResponse = await fetch(lessonUrl);
     if (!lessonResponse.ok) throw new Error("Không tải được bài học");
     const lesson = await lessonResponse.json();
+    if (lesson.redirectLessonId) {
+      const updatedUrl = new URL(location.href);
+      updatedUrl.searchParams.set('bai', lesson.redirectLessonId);
+      location.replace(updatedUrl.href);
+      return;
+    }
     if (!Array.isArray(lesson.questions) || !lesson.questions.length || lesson.questions.some(q => !Array.isArray(q.options))) throw new Error("Dữ liệu câu hỏi không hợp lệ");
     const displayTitle = lessonDisplayTitle(lesson);
     /**
@@ -98,6 +110,7 @@ async function initializeQuiz() {
         return {
           originalQuestionIndex: origQIdx,
           question: q.question,
+          ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
           options: optionOrder.map(i => q.options[i]),
           // Ánh xạ: shuffledOptIdx -> originalOptIdx
           originalOptionIndices: optionOrder
@@ -199,6 +212,7 @@ async function initializeQuiz() {
       answered: false,
       userAnswers: [],
       reviewVisible: false,
+      reviewFilter: "all",
       timeLeft: LESSON_CONFIG.timeLimitSeconds,
       timerInterval: null,
       timedOut: false,
@@ -238,13 +252,18 @@ async function initializeQuiz() {
       if (params.get("giaovien") === "1" || params.get("teacher") === "1") {
         location.replace('/teacher');
       }
+      refreshDraftBanner();
+      syncPendingQueue();
       document.getElementById("screen-welcome").hidden = false;
     }
 
     function toggleSound() {
       const isOn = soundFX.toggle();
+      const soundBtn = document.getElementById("sound-toggle-btn");
       document.getElementById("sound-icon").textContent = isOn ? "🔊" : "🔇";
       document.getElementById("sound-text").textContent = isOn ? "Âm thanh: Bật" : "Âm thanh: Tắt";
+      soundBtn.setAttribute("aria-pressed", String(isOn));
+      soundBtn.setAttribute("aria-label", isOn ? "Âm thanh: Bật (nhấn để tắt)" : "Âm thanh: Tắt (nhấn để bật)");
     }
 
     function showScreen(screenId) {
@@ -277,6 +296,8 @@ async function initializeQuiz() {
           stopTimer();
           state.timedOut = true;
           showResults();
+        } else if (state.timeLeft % 5 === 0) {
+          persistActiveDraft();
         }
       }, 1000);
     }
@@ -343,6 +364,7 @@ async function initializeQuiz() {
       state.answered = false;
       state.userAnswers = [];
       state.reviewVisible = false;
+      state.reviewFilter = "all";
       state.timeLeft = LESSON_CONFIG.timeLimitSeconds;
       state.timedOut = false;
       state.submitted = false;
@@ -356,15 +378,134 @@ async function initializeQuiz() {
 
       showScreen("screen-quiz");
       renderQuestion();
+      persistActiveDraft();
       startTimer();
     }
 
     let pendingSubmission = null;
 
+    function persistActiveDraft() {
+      if (state.submitted || state.retryMode || !shuffledQuestions.length) return;
+      if (document.getElementById("screen-quiz").classList.contains("hidden")) return;
+      if (!state.studentName || !state.studentClass || !state.schoolId || state.timeLeft <= 0) return;
+      saveQuizDraft(lessonId, {
+        lessonId,
+        studentName: state.studentName,
+        studentClass: state.studentClass,
+        schoolId: state.schoolId,
+        schoolName: state.schoolName,
+        currentIndex: state.currentIndex,
+        timeLeft: Math.max(1, state.timeLeft),
+        shuffledOrder: shuffledQuestions.map(q => q.originalQuestionIndex),
+        optionOrders: shuffledQuestions.map(q => q.originalOptionIndices),
+        userAnswers: shuffledQuestions.map((q, idx) => {
+          const ans = state.userAnswers[idx];
+          if (!ans) return null;
+          return {
+            selectedIndex: ans.selectedIndex,
+            ...(ans.isCorrect !== undefined ? { isCorrect: ans.isCorrect } : {}),
+            ...(q.correctIndex !== undefined ? { correctIndex: q.correctIndex, explanation: q.explanation || '' } : {})
+          };
+        }),
+        savedAt: Date.now()
+      });
+    }
+
+    function refreshDraftBanner() {
+      const banner = document.getElementById('resume-draft-banner');
+      if (!banner) return;
+      const draft = loadQuizDraft(lessonId, QUESTIONS);
+      if (!draft || !schools.some(s => s.id === draft.schoolId)) {
+        banner.hidden = true;
+        return;
+      }
+      const answeredCount = draft.userAnswers.filter(Boolean).length;
+      document.getElementById('resume-draft-text').textContent =
+        `💾 Phát hiện bài đang làm dở của ${draft.studentName} (Lớp ${draft.studentClass}) — đã làm ${answeredCount}/${QUESTIONS.length} câu, còn ${formatTimeMMSS(draft.timeLeft)}.`;
+      banner.hidden = false;
+    }
+
+    function resumeDraft() {
+      const draft = loadQuizDraft(lessonId, QUESTIONS);
+      if (!draft) {
+        refreshDraftBanner();
+        return;
+      }
+      const school = schools.find(item => item.id === draft.schoolId);
+      if (!school) {
+        clearQuizDraft(lessonId);
+        refreshDraftBanner();
+        return;
+      }
+      clearFormError();
+      try { localStorage.setItem(LAST_SCHOOL_KEY, school.id); } catch {}
+      schoolSelect.value = school.id;
+      document.getElementById('student-name-input').value = draft.studentName;
+      document.getElementById('student-class-input').value = draft.studentClass;
+      soundFX.initContext();
+      soundFX.playClick();
+
+      shuffledQuestions = draft.shuffledOrder.map((origQIdx, idx) => {
+        const q = QUESTIONS[origQIdx];
+        const optionOrder = draft.optionOrders[idx];
+        const ans = draft.userAnswers[idx];
+        const restored = {
+          originalQuestionIndex: origQIdx,
+          question: q.question,
+          ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
+          options: optionOrder.map(i => q.options[i]),
+          originalOptionIndices: optionOrder
+        };
+        if (ans && Number.isInteger(ans.correctIndex)) {
+          restored.correctIndex = ans.correctIndex;
+          restored.explanation = ans.explanation || '';
+        }
+        return restored;
+      });
+
+      state.studentName = draft.studentName;
+      state.studentClass = draft.studentClass;
+      state.schoolId = school.id;
+      state.schoolName = school.name;
+      state.userAnswers = Array.from({ length: shuffledQuestions.length }, (_, idx) => {
+        const ans = draft.userAnswers[idx];
+        if (!ans) return undefined;
+        return {
+          selectedIndex: ans.selectedIndex,
+          ...(ans.isCorrect !== undefined ? { isCorrect: ans.isCorrect } : {})
+        };
+      });
+      state.currentIndex = draft.currentIndex;
+      state.answered = Boolean(state.userAnswers[state.currentIndex]);
+      state.reviewVisible = false;
+      state.reviewFilter = "all";
+      state.timeLeft = draft.timeLeft;
+      state.timedOut = false;
+      state.submitted = false;
+      state.retryMode = false;
+      updateScore();
+
+      document.getElementById('quiz-student-badge').textContent = `👤 ${state.studentName} • Lớp ${state.studentClass} • ${state.schoolName}`;
+      document.getElementById('review-container').classList.add('hidden');
+      document.getElementById('toggle-review-text').textContent = 'Xem lại bài làm';
+
+      showScreen('screen-quiz');
+      renderQuestion();
+      startTimer();
+    }
+
+    function discardDraft() {
+      soundFX.playClick();
+      clearQuizDraft(lessonId);
+      refreshDraftBanner();
+    }
+
     function restartGame() {
       pendingSubmission = null;
       soundFX.playClick();
       stopTimer();
+      refreshDraftBanner();
+      syncPendingQueue();
       showScreen("screen-welcome");
     }
 
@@ -380,6 +521,7 @@ async function initializeQuiz() {
       state.answered = false;
       state.userAnswers = [];
       state.reviewVisible = false;
+      state.reviewFilter = "all";
       state.timeLeft = LESSON_CONFIG.timeLimitSeconds;
       state.timedOut = false;
       state.submitted = false;
@@ -390,27 +532,78 @@ async function initializeQuiz() {
       startTimer();
     }
 
+    function firstUnansweredIndex() {
+      return shuffledQuestions.findIndex((_, index) => !state.userAnswers[index]);
+    }
+
+    function updateNavButtons() {
+      const total = shuffledQuestions.length;
+      const prevBtn = document.getElementById("prev-question-btn");
+      const nextBtn = document.getElementById("next-question-btn");
+      const nextLabel = document.getElementById("next-btn-label");
+      const submitBtn = document.getElementById("submit-quiz-btn");
+      const firstUnanswered = firstUnansweredIndex();
+      const atLast = state.currentIndex >= total - 1;
+
+      prevBtn.classList.toggle("hidden", state.currentIndex <= 0);
+      nextBtn.classList.toggle("hidden", !state.answered);
+
+      if (atLast && firstUnanswered !== -1) {
+        nextLabel.textContent = `Về câu chưa làm (Câu ${firstUnanswered + 1})`;
+      } else if (atLast) {
+        nextLabel.textContent = "Hoàn thành & Xem điểm";
+      } else {
+        nextLabel.textContent = "Câu tiếp theo";
+      }
+
+      const showEarlySubmit = (firstUnanswered === -1 && !atLast) || (atLast && state.answered && firstUnanswered !== -1);
+      submitBtn.classList.toggle("hidden", !showEarlySubmit);
+    }
+
+    function goToQuestion(idx) {
+      if (idx < 0 || idx >= shuffledQuestions.length || idx === state.currentIndex || state.submitted) return;
+      soundFX.playClick();
+      state.currentIndex = idx;
+      persistActiveDraft();
+      renderQuestion();
+    }
+
     function renderDotsBar() {
       const container = document.getElementById("quiz-dots-bar");
       container.innerHTML = "";
 
       shuffledQuestions.forEach((_, idx) => {
-        const dot = document.createElement("div");
+        const dot = document.createElement("button");
+        dot.type = "button";
         const answerRecord = state.userAnswers[idx];
+        const isCurrent = idx === state.currentIndex;
 
-        let classes = "h-6 sm:h-7 rounded-md flex items-center justify-center text-[10px] sm:text-xs font-extrabold transition-all ";
+        let classes = "h-7 sm:h-8 rounded-md flex items-center justify-center text-[10px] sm:text-xs font-extrabold transition-all cursor-pointer ";
+        let statusLabel = "Chưa trả lời";
         if (answerRecord?.isCorrect !== undefined) {
           classes += answerRecord.isCorrect
             ? "bg-[#10b981] text-white"
             : "bg-red-500 text-white";
-        } else if (idx === state.currentIndex) {
-          classes += "bg-[#a7f3d0] text-[#064e3b] ring-2 ring-[#059669]";
+          statusLabel = answerRecord.isCorrect ? "Đúng" : "Chưa đúng";
+        } else if (answerRecord) {
+          classes += "bg-amber-400 text-amber-950";
+          statusLabel = "Đã chọn";
+        } else if (isCurrent) {
+          classes += "bg-[#a7f3d0] text-[#064e3b]";
         } else {
-          classes += "bg-slate-100 text-slate-500";
+          classes += "bg-slate-100 text-slate-600 hover:bg-slate-200";
+        }
+
+        if (isCurrent) {
+          classes += " ring-2 ring-[#064e3b] ring-offset-1";
+          dot.setAttribute("aria-current", "step");
         }
 
         dot.className = classes;
         dot.textContent = idx + 1;
+        dot.setAttribute("aria-label", `Câu ${idx + 1} (${statusLabel})`);
+        dot.title = `Chuyển tới Câu ${idx + 1} (${statusLabel})`;
+        dot.addEventListener("click", () => goToQuestion(idx));
         container.appendChild(dot);
       });
     }
@@ -418,17 +611,29 @@ async function initializeQuiz() {
     function renderQuestion() {
       const qObj = shuffledQuestions[state.currentIndex];
       const total = shuffledQuestions.length;
-      state.answered = false;
+      const existingAnswer = state.userAnswers[state.currentIndex];
+      state.answered = Boolean(existingAnswer);
 
       document.getElementById("quiz-progress-badge").textContent = `Câu ${state.currentIndex + 1} / ${total}`;
       document.getElementById("quiz-score-text").textContent = `Điểm luyện tập: ${formatScoreVN(state.score)}`;
       document.getElementById("question-number-pill").textContent = `Câu ${state.currentIndex + 1}`;
       document.getElementById("question-text").textContent = qObj.question;
 
+      const imgWrap = document.getElementById("question-image-wrap");
+      const imgEl = document.getElementById("question-image");
+      if (qObj.imageUrl) {
+        imgEl.src = qObj.imageUrl;
+        imgEl.alt = `Hình minh họa Câu ${state.currentIndex + 1}`;
+        imgWrap.classList.remove("hidden");
+      } else {
+        imgWrap.classList.add("hidden");
+        imgEl.removeAttribute("src");
+      }
+
       renderDotsBar();
 
       document.getElementById("feedback-box").classList.add("hidden");
-      document.getElementById("next-question-btn").classList.add("hidden");
+      updateNavButtons();
 
       const optionsContainer = document.getElementById("options-container");
       optionsContainer.innerHTML = "";
@@ -443,12 +648,16 @@ async function initializeQuiz() {
           <span class="option-letter w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#ecfdf5] border border-[#6ee7b7] text-[#059669] font-black text-sm flex items-center justify-center shrink-0">
             ${OPTION_LABELS[idx]}
           </span>
-          <span class="option-text font-bold text-slate-800 text-xs sm:text-sm md:text-base leading-snug"></span>
+          <span class="option-text min-w-0 break-words font-bold text-slate-800 text-xs sm:text-sm md:text-base leading-snug"></span>
         `;
         btn.querySelector(".option-text").textContent = optText;
 
         optionsContainer.appendChild(btn);
       });
+
+      if (existingAnswer) {
+        applyAnsweredUI(qObj, existingAnswer, optionsContainer.querySelectorAll("button"), false);
+      }
     }
 
     function setQuestionFeedback(question, feedback) {
@@ -461,44 +670,28 @@ async function initializeQuiz() {
       state.score = Number((correctCount * LESSON_CONFIG.pointsPerQuestion).toFixed(2));
     }
 
-    async function selectAnswer(selectedIdx) {
-      if (state.answered) return;
-      state.answered = true;
-
-      const qObj = shuffledQuestions[state.currentIndex];
-      const answer = { selectedIndex: selectedIdx };
-      state.userAnswers[state.currentIndex] = answer;
-      const buttons = document.querySelectorAll("#options-container button");
-      buttons.forEach(btn => { btn.disabled = true; });
-
+    function applyAnsweredUI(qObj, answer, buttons, playSound) {
       const feedbackBox = document.getElementById("feedback-box");
       const feedbackIcon = document.getElementById("feedback-icon");
       const feedbackTitle = document.getElementById("feedback-title");
       const feedbackExplanation = document.getElementById("feedback-explanation");
+
+      buttons.forEach(btn => { btn.disabled = true; btn.classList.add("cursor-default"); });
       feedbackBox.classList.remove("hidden", "bg-green-50", "border-green-400", "text-green-900", "bg-amber-50", "border-amber-400", "text-amber-950");
 
-      const nextBtn = document.getElementById("next-question-btn");
-      document.getElementById("next-btn-label").textContent = state.currentIndex < shuffledQuestions.length - 1 ? "Câu tiếp theo" : "Hoàn thành & Xem điểm";
-
       if (qObj.correctIndex === undefined) {
+        buttons.forEach((btn, idx) => {
+          if (idx !== answer.selectedIndex) btn.classList.add("opacity-60");
+        });
+        feedbackBox.classList.add("bg-amber-50", "border-amber-400", "text-amber-950");
         feedbackIcon.textContent = "";
-        feedbackTitle.textContent = "Đang tải phản hồi...";
+        feedbackTitle.textContent = "Em có thể tiếp tục và xem đáp án sau khi nộp bài.";
         feedbackExplanation.textContent = "";
-        // Giữ luồng làm bài khi mạng chậm. Kết quả chính thức được chấm khi nộp.
-        nextBtn.classList.remove("hidden");
-        try {
-          const response = await fetch(`${lessonUrl}&question=${qObj.originalQuestionIndex}`);
-          if (!response.ok) throw new Error("Không tải được phản hồi");
-          setQuestionFeedback(qObj, await response.json());
-        } catch {
-          if (!state.submitted && state.userAnswers[state.currentIndex] === answer) {
-            feedbackTitle.textContent = "Em có thể tiếp tục và xem đáp án sau khi nộp bài.";
-          }
-          return;
-        }
-        if (!state.userAnswers.includes(answer) || state.submitted) return;
+        updateNavButtons();
+        return;
       }
 
+      const selectedIdx = answer.selectedIndex;
       const isCorrect = selectedIdx === qObj.correctIndex;
       answer.isCorrect = isCorrect;
       updateScore();
@@ -506,14 +699,12 @@ async function initializeQuiz() {
       renderDotsBar();
       if (state.userAnswers[state.currentIndex] !== answer) return;
 
-      if (isCorrect) {
-        soundFX.playCorrect();
-      } else {
-        soundFX.playWrong();
+      if (playSound) {
+        if (isCorrect) soundFX.playCorrect();
+        else soundFX.playWrong();
       }
 
       buttons.forEach((btn, idx) => {
-        btn.classList.add("cursor-default");
         const letterBadge = btn.querySelector(".option-letter");
 
         if (idx === qObj.correctIndex) {
@@ -540,18 +731,79 @@ async function initializeQuiz() {
       }
 
       feedbackExplanation.textContent = qObj.explanation;
+      updateNavButtons();
+    }
 
-      nextBtn.classList.remove("hidden");
+    async function selectAnswer(selectedIdx) {
+      if (state.answered) return;
+      state.answered = true;
+
+      const qObj = shuffledQuestions[state.currentIndex];
+      const answer = { selectedIndex: selectedIdx };
+      state.userAnswers[state.currentIndex] = answer;
+      persistActiveDraft();
+
+      const buttons = document.querySelectorAll("#options-container button");
+      buttons.forEach(btn => { btn.disabled = true; });
+
+      const feedbackBox = document.getElementById("feedback-box");
+      const feedbackIcon = document.getElementById("feedback-icon");
+      const feedbackTitle = document.getElementById("feedback-title");
+      const feedbackExplanation = document.getElementById("feedback-explanation");
+      feedbackBox.classList.remove("hidden", "bg-green-50", "border-green-400", "text-green-900", "bg-amber-50", "border-amber-400", "text-amber-950");
+
+      if (qObj.correctIndex === undefined) {
+        feedbackIcon.textContent = "";
+        feedbackTitle.textContent = "Đang tải phản hồi...";
+        feedbackExplanation.textContent = "";
+        // Giữ luồng làm bài khi mạng chậm. Kết quả chính thức được chấm khi nộp.
+        updateNavButtons();
+        try {
+          const response = await fetch(`${lessonUrl}&question=${qObj.originalQuestionIndex}`);
+          if (!response.ok) throw new Error("Không tải được phản hồi");
+          setQuestionFeedback(qObj, await response.json());
+        } catch {
+          if (!state.submitted && state.userAnswers[state.currentIndex] === answer) {
+            feedbackTitle.textContent = "Em có thể tiếp tục và xem đáp án sau khi nộp bài.";
+          }
+          return;
+        }
+        if (!state.userAnswers.includes(answer) || state.submitted) return;
+      }
+
+      applyAnsweredUI(qObj, answer, buttons, true);
+      persistActiveDraft();
+    }
+
+    function prevQuestion() {
+      if (state.currentIndex > 0) goToQuestion(state.currentIndex - 1);
     }
 
     function nextQuestion() {
       soundFX.playClick();
       if (state.currentIndex < shuffledQuestions.length - 1) {
         state.currentIndex += 1;
+        persistActiveDraft();
         renderQuestion();
       } else {
-        showResults();
+        const missing = firstUnansweredIndex();
+        if (missing !== -1) {
+          state.currentIndex = missing;
+          persistActiveDraft();
+          renderQuestion();
+        } else {
+          showResults();
+        }
       }
+    }
+
+    function submitQuizEarly() {
+      const missing = firstUnansweredIndex();
+      if (missing !== -1 && !confirm('Em vẫn còn câu chưa trả lời. Em có chắc muốn nộp bài ngay không?')) {
+        return;
+      }
+      soundFX.playClick();
+      showResults();
     }
 
     async function showResults() {
@@ -577,10 +829,17 @@ async function initializeQuiz() {
         statusBanner.className = 'mt-3 text-center text-xs font-extrabold text-[#047857]';
         return;
       }
+      clearQuizDraft(lessonId);
       pendingSubmission = {
         payload: buildSubmission(state.studentName, state.studentClass, timeUsedSeconds),
         sending: false
       };
+      savePendingSubmission({
+        payload: pendingSubmission.payload,
+        lessonTitle: displayTitle,
+        schoolName: state.schoolName,
+        savedAt: Date.now()
+      });
       await sendPendingSubmission();
     }
 
@@ -640,7 +899,10 @@ async function initializeQuiz() {
       statusBanner.textContent = '📤 Đang gửi kết quả làm bài tới thầy/cô giáo...';
       statusBanner.className = 'mt-3 text-center text-xs font-extrabold text-[#047857]';
 
-      const result = await saveStudentRecordCloud(submission.payload);
+      const result = await postSubmission(submission.payload);
+      if (result.ok || !result.retryable) {
+        removePendingSubmission(submission.payload.id);
+      }
       if (pendingSubmission !== submission) return;
       submission.sending = false;
       resend.disabled = false;
@@ -657,12 +919,48 @@ async function initializeQuiz() {
         statusBanner.textContent = '✅ Đã gửi kết quả thành công tới thầy/cô giáo!';
         statusBanner.className = 'mt-3 text-center text-xs font-extrabold text-[#059669]';
       } else {
+        if (!result.retryable) pendingSubmission = null;
         statusBanner.textContent = result.rateLimited
           ? '⚠️ Hệ thống đang bận. Em hãy chờ một lúc rồi bấm Gửi lại kết quả.'
           : result.retryable
-            ? '⚠️ Chưa gửi được kết quả. Em hãy kiểm tra mạng rồi bấm Gửi lại kết quả.'
+            ? '⚠️ Chưa gửi được kết quả. Kết quả đã được lưu tạm trên máy; khi có mạng lại hệ thống sẽ tự gửi hoặc em bấm Gửi lại kết quả.'
             : '⚠️ Chưa gửi được kết quả. Em hãy chụp màn hình phiếu điểm và báo thầy/cô.';
         statusBanner.className = 'mt-3 text-center text-xs font-extrabold text-red-700';
+      }
+    }
+
+    async function syncPendingQueue() {
+      const banner = document.getElementById('pending-sync-banner');
+      const text = document.getElementById('pending-sync-text');
+      const btn = document.getElementById('pending-sync-btn');
+      if (!banner) return;
+      const excludeId = pendingSubmission?.payload?.id || null;
+      const queued = readPendingSubmissions().filter(item => item.payload.id !== excludeId);
+      if (!queued.length) {
+        if (banner.dataset.state !== 'done') banner.hidden = true;
+        return;
+      }
+      banner.className = 'mb-4 rounded-2xl border-2 border-amber-300 bg-amber-50 p-3.5 text-xs sm:text-sm font-bold text-amber-950 flex flex-wrap items-center justify-between gap-2.5';
+      banner.dataset.state = 'syncing';
+      banner.hidden = false;
+      btn.hidden = true;
+      text.textContent = `📤 Đang gửi lại ${queued.length} kết quả bị gián đoạn trước đó...`;
+
+      const flushResult = await flushPendingSubmissions({ excludeId });
+      const succeeded = flushResult.succeeded;
+      const remaining = flushResult.remaining;
+      if (remaining.length) {
+        banner.dataset.state = 'pending';
+        btn.hidden = false;
+        btn.disabled = false;
+        text.textContent = `⚠️ Còn ${remaining.length} kết quả chưa gửi được do mất kết nối.`;
+      } else if (succeeded.length) {
+        banner.dataset.state = 'done';
+        banner.className = 'mb-4 rounded-2xl border-2 border-[#6ee7b7] bg-[#ecfdf5] p-3.5 text-xs sm:text-sm font-bold text-[#064e3b] flex flex-wrap items-center justify-between gap-2.5';
+        btn.hidden = true;
+        text.textContent = `✅ Đã tự động gửi lại ${succeeded.length} kết quả bị gián đoạn trước đó.`;
+      } else {
+        banner.hidden = true;
       }
     }
 
@@ -681,11 +979,45 @@ async function initializeQuiz() {
       }
     }
 
+    function setReviewFilter(mode) {
+      state.reviewFilter = mode === "wrong" ? "wrong" : "all";
+      renderReviewList();
+    }
+
     function renderReviewList() {
       const list = document.getElementById("review-list");
       list.innerHTML = "";
+      const allBtn = document.getElementById("review-filter-all");
+      const wrongBtn = document.getElementById("review-filter-wrong");
+      const isWrong = state.reviewFilter === "wrong";
+      allBtn.setAttribute("aria-pressed", String(!isWrong));
+      wrongBtn.setAttribute("aria-pressed", String(isWrong));
+      allBtn.className = isWrong
+        ? "px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition-colors text-[#065f46] hover:bg-[#d1fae5]"
+        : "px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition-colors bg-[#059669] text-white";
+      wrongBtn.className = isWrong
+        ? "px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition-colors bg-[#059669] text-white"
+        : "px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition-colors text-[#065f46] hover:bg-[#d1fae5]";
 
-      shuffledQuestions.forEach((qObj, idx) => {
+      const wrongCount = shuffledQuestions.filter((_, i) => state.userAnswers[i]?.isCorrect !== true).length;
+      allBtn.textContent = `Tất cả (${shuffledQuestions.length})`;
+      wrongBtn.textContent = `Chỉ xem câu sai (${wrongCount})`;
+
+      const entries = shuffledQuestions
+        .map((qObj, idx) => ({ qObj, idx }))
+        .filter(entry => state.reviewFilter === "all" || state.userAnswers[entry.idx]?.isCorrect !== true);
+
+      if (!entries.length) {
+        const empty = document.createElement("div");
+        empty.className = "rounded-2xl p-4 border-2 border-green-300 bg-green-50/70 text-sm font-extrabold text-green-900 text-center";
+        empty.textContent = "🎉 Tuyệt vời! Em đã trả lời đúng tất cả các câu hỏi!";
+        list.appendChild(empty);
+        return;
+      }
+
+      entries.forEach(entry => {
+        const qObj = entry.qObj;
+        const idx = entry.idx;
         const ans = state.userAnswers[idx];
         const isCorrect = ans ? ans.isCorrect : false;
         const userChoiceText = ans
@@ -697,19 +1029,26 @@ async function initializeQuiz() {
         item.className = `rounded-2xl p-4 border-2 ${isCorrect ? "bg-green-50/70 border-green-300" : "bg-red-50/60 border-red-300"}`;
 
         item.innerHTML = `
-          <div class="flex items-center justify-between gap-2 mb-1.5">
-            <span class="review-question font-black text-xs sm:text-sm text-[#064e3b]"></span>
+          <div class="flex flex-wrap items-start justify-between gap-2 mb-1.5">
+            <span class="review-question min-w-0 flex-1 break-words font-black text-xs sm:text-sm text-[#064e3b]"></span>
             <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full shrink-0 ${isCorrect ? "bg-green-200 text-green-900" : "bg-red-200 text-red-900"}">
               ${isCorrect ? `✓ Đúng (+${formatScoreVN(LESSON_CONFIG.pointsPerQuestion)})` : "✕ Sai"}
             </span>
           </div>
-          <p class="text-xs sm:text-sm font-bold text-slate-700 mb-1">
+          ${qObj.imageUrl ? '<div class="mb-2 bg-white border border-slate-200 rounded-xl p-2 flex justify-center"><img class="review-image max-w-full max-h-48 rounded-lg object-contain"></div>' : ""}
+          <p class="text-xs sm:text-sm font-bold text-slate-700 mb-1 break-words">
             • Em đã chọn: <span class="review-choice ${isCorrect ? "text-green-700" : "text-red-700"}"></span>
           </p>
-          ${!isCorrect ? '<p class="text-xs sm:text-sm font-bold text-green-800 mb-1">• Đáp án đúng: <span class="review-correct"></span></p>' : ""}
-          ${qObj.explanation ? '<p class="review-explanation text-xs text-slate-600 font-semibold italic mt-1"></p>' : ""}
+          ${!isCorrect ? '<p class="text-xs sm:text-sm font-bold text-green-800 mb-1 break-words">• Đáp án đúng: <span class="review-correct"></span></p>' : ""}
+          ${qObj.explanation ? '<p class="review-explanation text-xs text-slate-600 font-semibold italic mt-1 break-words"></p>' : ""}
         `;
         item.querySelector(".review-question").textContent = `Câu ${idx + 1}: ${qObj.question}`;
+        if (qObj.imageUrl) {
+          const img = item.querySelector(".review-image");
+          img.src = qObj.imageUrl;
+          img.alt = `Hình minh họa Câu ${idx + 1}`;
+          img.loading = "lazy";
+        }
         item.querySelector(".review-choice").textContent = userChoiceText;
         if (!isCorrect) item.querySelector(".review-correct").textContent = correctText;
         if (qObj.explanation) item.querySelector(".review-explanation").textContent = `💡 ${qObj.explanation}`;
@@ -735,22 +1074,6 @@ async function initializeQuiz() {
         id: createAttemptId(), lessonId, name, className, schoolId: state.schoolId, answers, includeReview: true,
         timeTakenSeconds: Math.max(0, Math.round(timeUsedSeconds))
       };
-    }
-
-    async function saveStudentRecordCloud(payload) {
-      try {
-        const response = await fetch('/api/submit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const rateLimited = response.status === 429;
-        const data = response.ok ? await response.json() : null;
-        return { ok: response.ok, data, rateLimited, retryable: rateLimited || response.status >= 500 };
-      } catch (error) {
-        console.error('Không thể gửi kết quả:', error);
-        return { ok: false, rateLimited: false, retryable: true };
-      }
     }
 
     /**
@@ -807,13 +1130,69 @@ async function initializeQuiz() {
 
     document.getElementById("sound-toggle-btn").addEventListener("click", toggleSound);
     document.getElementById("start-quiz-btn").addEventListener("click", startGame);
+    document.getElementById("resume-draft-btn").addEventListener("click", resumeDraft);
+    document.getElementById("discard-draft-btn").addEventListener("click", discardDraft);
+    document.getElementById("pending-sync-btn").addEventListener("click", () => {
+      document.getElementById("pending-sync-btn").disabled = true;
+      syncPendingQueue();
+    });
+    document.getElementById("prev-question-btn").addEventListener("click", prevQuestion);
     document.getElementById("next-question-btn").addEventListener("click", nextQuestion);
+    document.getElementById("submit-quiz-btn").addEventListener("click", submitQuizEarly);
+    document.getElementById("review-filter-all").addEventListener("click", () => setReviewFilter("all"));
+    document.getElementById("review-filter-wrong").addEventListener("click", () => setReviewFilter("wrong"));
     document.getElementById("resend-result-btn").addEventListener("click", sendPendingSubmission);
     document.getElementById("retry-wrong-btn").addEventListener("click", retryWrongQuestions);
     document.getElementById("toggle-review-btn").addEventListener("click", toggleReviewList);
     document.getElementById("restart-quiz-btn").addEventListener("click", restartGame);
     document.getElementById("student-name-input").addEventListener("input", clearFormError);
     document.getElementById("student-class-input").addEventListener("input", clearFormError);
+    document.addEventListener("keydown", event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || state.submitted) return;
+      if (document.getElementById("screen-quiz").classList.contains("hidden")) return;
+      const tag = event.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const key = event.key.toLowerCase();
+      if (!state.answered) {
+        const keyMap = { "1": 0, "a": 0, "2": 1, "b": 1, "3": 2, "c": 2, "4": 3, "d": 3 };
+        if (key in keyMap) {
+          const optIdx = keyMap[key];
+          if (optIdx < shuffledQuestions[state.currentIndex].options.length) {
+            event.preventDefault();
+            selectAnswer(optIdx);
+          }
+          return;
+        }
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        prevQuestion();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        if (state.currentIndex < shuffledQuestions.length - 1) goToQuestion(state.currentIndex + 1);
+      } else if (event.key === "Enter" && state.answered && tag !== "BUTTON") {
+        event.preventDefault();
+        nextQuestion();
+      }
+    });
+    window.addEventListener("pagehide", persistActiveDraft);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") persistActiveDraft();
+    });
+    window.addEventListener("online", () => {
+      if (pendingSubmission && !pendingSubmission.sending) sendPendingSubmission();
+      syncPendingQueue();
+    });
+    window.addEventListener("beforeunload", event => {
+      persistActiveDraft();
+      const inActiveQuiz = !state.submitted && !state.retryMode &&
+        !document.getElementById("screen-quiz").classList.contains("hidden") &&
+        state.userAnswers.some(Boolean);
+      if (inActiveQuiz || pendingSubmission !== null) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
 
     if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", initApp); else initApp();
 }

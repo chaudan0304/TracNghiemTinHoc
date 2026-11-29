@@ -24,6 +24,7 @@ test('legacy attempts and teacher accounts receive the Quynh Loc default through
   await ensureTable(sql);
   await ensureTeacherAccounts(sql);
   assert.equal(queries.filter(q => /ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'quynh-loc'/.test(q.text)).length, 2);
+  assert.ok(queries.some(q => /ADD COLUMN IF NOT EXISTS academic_year text/.test(q.text)));
   assert.ok(queries.some(q => q.values.includes('Trường Tiểu học Quỳnh Lộc')));
   assert.ok(queries.every(q => !/DELETE FROM|UPDATE quiz_attempts|SET score|DROP TABLE/.test(q.text)));
 });
@@ -34,6 +35,7 @@ test('every result read scopes the selected school before aggregating or paginat
     'lessonId=lop-4-bai-6&stats=1', 'lessonId=lop-4-bai-6&questionStats=1',
     'type=ranking', 'type=ranking&mode=student&className=4A1',
     'type=student-attempts&studentName=An&className=4A1',
+    'type=academic-years',
     'type=student-history'
   ]) {
     let scopedQueries = 0;

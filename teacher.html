@@ -79,8 +79,14 @@
       </div>
       <!-- Navigation Tabs -->
       <div class="school-toolbar">
-        <label for="result-school">Trường học</label>
-        <select id="result-school" aria-label="Trường xem kết quả"></select>
+        <div class="school-toolbar-item">
+          <label for="result-school">Trường học</label>
+          <select id="result-school" aria-label="Trường xem kết quả"></select>
+        </div>
+        <div class="school-toolbar-item">
+          <label for="result-academic-year">Năm học</label>
+          <select id="result-academic-year" aria-label="Năm học xem kết quả"></select>
+        </div>
       </div>
       <div class="nav-tabs">
         <button id="tab-lessons-btn" type="button" class="tab-btn active">
@@ -192,6 +198,13 @@
           <button id="lesson-mode-excel" class="btn btn-secondary" type="button" aria-pressed="false">Nhập từ Excel</button>
         </div>
         <form id="lesson-manual">
+          <div id="lesson-draft-banner" class="lesson-draft-banner" hidden role="status">
+            <span id="lesson-draft-text"></span>
+            <div class="lesson-draft-actions">
+              <button id="lesson-draft-restore" class="btn btn-primary" type="button">Khôi phục bản nháp</button>
+              <button id="lesson-draft-discard" class="btn btn-secondary" type="button">Xóa nháp</button>
+            </div>
+          </div>
           <div class="lesson-editor-grid">
             <label class="form-group">Tên bài
               <input name="title" maxlength="160" required>
@@ -233,6 +246,23 @@
                 </select>
               </label>
               <label class="form-group">Giải thích (không bắt buộc) <input name="explanation" maxlength="1000"></label>
+            </div>
+            <div class="lesson-image-field">
+              <div class="lesson-editor-grid">
+                <label class="form-group">Ảnh minh họa (URL https:// hoặc /images/..., không bắt buộc)
+                  <input name="imageUrl" maxlength="500" placeholder="https://... hoặc để trống">
+                </label>
+                <label class="form-group">Hoặc chọn ảnh từ máy (tự nén ≤ 150 KB)
+                  <input type="file" name="imageFile" accept="image/png,image/jpeg,image/webp,image/gif">
+                </label>
+              </div>
+              <div class="lesson-image-preview-row" hidden>
+                <img class="lesson-image-preview" alt="Xem trước ảnh minh họa câu hỏi">
+                <div class="lesson-image-preview-meta">
+                  <span class="lesson-image-status"></span>
+                  <button type="button" class="btn btn-secondary lesson-image-clear">Xóa ảnh</button>
+                </div>
+              </div>
             </div>
             <button class="btn btn-secondary lesson-remove-question" type="button">Bỏ câu này</button>
           </fieldset>

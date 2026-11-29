@@ -1,4 +1,82 @@
-import { LESSON_LIMITS, normalizeLessonUpdate, normalizeNewLessons } from '../lib/lesson-input.js';
+import {
+  LESSON_LIMITS, normalizeLessonUpdate, normalizeNewLessons, normalizeQuestionImageUrl
+} from '../lib/lesson-input.js';
+import {
+  clearLessonDraft, hasMeaningfulLessonDraft, loadLessonDraft, saveLessonDraft
+} from './lesson-draft.js';
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadBitmap(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Tệp ảnh không hợp lệ.')); };
+    img.src = url;
+  });
+}
+
+async function compressQuestionImage(file) {
+  if (!file || !/^image\/(png|jpeg|webp|gif)$/i.test(file.type)) {
+    throw new Error('Chỉ hỗ trợ ảnh định dạng PNG, JPG, WebP hoặc GIF.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Ảnh gốc quá lớn (tối đa 10 MB trước khi nén).');
+  }
+  if (file.type === 'image/gif' || file.size <= 110 * 1024) {
+    const direct = await readFileAsDataUrl(file);
+    if (direct.length <= LESSON_LIMITS.imageDataUrlChars) return direct;
+    if (file.type === 'image/gif') {
+      throw new Error('Ảnh GIF quá lớn (cần ≤ 150 KB sau mã hóa).');
+    }
+  }
+  const img = await loadBitmap(file);
+  const maxDim = 900;
+  let width = img.naturalWidth || img.width;
+  let height = img.naturalHeight || img.height;
+  if (width > maxDim || height > maxDim) {
+    const scale = maxDim / Math.max(width, height);
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  for (const mime of ['image/webp', 'image/jpeg']) {
+    for (const quality of [0.84, 0.72, 0.58, 0.44]) {
+      const encoded = canvas.toDataURL(mime, quality);
+      if (encoded.startsWith(`data:${mime};base64,`) && encoded.length <= LESSON_LIMITS.imageDataUrlChars) {
+        return encoded;
+      }
+    }
+  }
+  throw new Error('Không nén được ảnh xuống dưới 150 KB. Hãy chọn ảnh nhẹ hơn.');
+}
+
+function readQuestionCard(card) {
+  const get = name => card.querySelector(`[name="${name}"]`).value;
+  const uploaded = card.dataset.uploadedImage || '';
+  return {
+    question: get('question'),
+    options: ['a', 'b', 'c', 'd'].map(get),
+    correctIndex: get('correct') === '' ? -1 : Number(get('correct')),
+    explanation: get('explanation'),
+    imageUrl: uploaded || get('imageUrl').trim()
+  };
+}
 
 export function initializeLessonEditor(actions) {
   const byId = id => document.getElementById(id);
@@ -15,6 +93,10 @@ export function initializeLessonEditor(actions) {
   const importSubmit = byId('lesson-import-submit');
   const templateButton = byId('lesson-download-template');
   const status = byId('lesson-create-status');
+  const draftBanner = byId('lesson-draft-banner');
+  const draftText = byId('lesson-draft-text');
+  const draftRestore = byId('lesson-draft-restore');
+  const draftDiscard = byId('lesson-draft-discard');
   const managedList = byId('managed-lessons-list');
   const managedStatus = byId('managed-lessons-status');
   const managedRefresh = byId('managed-lessons-refresh');
@@ -22,10 +104,57 @@ export function initializeLessonEditor(actions) {
   let editingLesson = null;
   let fileReadId = 0;
   let saving = false;
+  let manualDirty = false;
+  let draftTimer = null;
+  let allowAutoReload = false;
 
   function setStatus(message, kind = '') {
     status.textContent = message;
     status.dataset.kind = kind;
+  }
+
+  function readManualSnapshot() {
+    const value = name => manual.elements.namedItem(name).value;
+    return {
+      editingId: editingLesson?.id || null,
+      editingMeta: editingLesson ? {
+        id: editingLesson.id,
+        lessonTitle: editingLesson.lessonTitle,
+        authorName: editingLesson.authorName ?? null,
+        hidden: Boolean(editingLesson.hidden)
+      } : null,
+      grade: Number(value('grade')),
+      title: value('title'),
+      minutes: Number(value('minutes')),
+      questions: [...questions.children].map(readQuestionCard)
+    };
+  }
+
+  function refreshDraftBanner() {
+    if (!draftBanner) return;
+    const draft = loadLessonDraft();
+    if (!draft || manualDirty) {
+      draftBanner.hidden = true;
+      return;
+    }
+    const modeLabel = draft.editingId ? 'Sửa bài' : 'Tạo bài mới';
+    const nameLabel = (draft.title || draft.editingMeta?.lessonTitle || '').trim() || 'Chưa đặt tên';
+    const savedAt = new Date(draft.savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    draftText.textContent = `📝 Có bản nháp chưa lưu (${modeLabel}: “${nameLabel}”, ${draft.questions.length} câu, lưu lúc ${savedAt}).`;
+    draftBanner.hidden = false;
+  }
+
+  function persistManualDraft() {
+    clearTimeout(draftTimer);
+    if (!manualDirty) return;
+    const snapshot = readManualSnapshot();
+    if (!hasMeaningfulLessonDraft(snapshot)) {
+      manualDirty = false;
+      clearLessonDraft();
+      refreshDraftBanner();
+      return;
+    }
+    saveLessonDraft(snapshot);
   }
 
   function showMode(isExcel) {
@@ -34,10 +163,14 @@ export function initializeLessonEditor(actions) {
     manualMode.setAttribute('aria-pressed', String(!isExcel));
     excelMode.setAttribute('aria-pressed', String(isExcel));
     setStatus('');
+    if (!isExcel) refreshDraftBanner();
   }
   manualMode.addEventListener('click', () => showMode(false));
   excelMode.addEventListener('click', () => {
-    if (editingLesson) resetManualForm();
+    if (editingLesson) {
+      if (manualDirty && !confirm('Thầy/cô đang sửa bài và có thay đổi chưa lưu. Hủy sửa để chuyển sang nhập Excel?')) return;
+      resetManualForm(true);
+    }
     showMode(true);
   });
 
@@ -52,29 +185,110 @@ export function initializeLessonEditor(actions) {
     add.disabled = count >= LESSON_LIMITS.questions;
   }
 
+  function updateCardImagePreview(card, value, isUploaded) {
+    const previewRow = card.querySelector('.lesson-image-preview-row');
+    const previewImg = card.querySelector('.lesson-image-preview');
+    const imageStatus = card.querySelector('.lesson-image-status');
+    const trimmed = String(value || '').trim();
+    if (!trimmed) {
+      previewRow.hidden = true;
+      previewImg.removeAttribute('src');
+      imageStatus.textContent = '';
+      return;
+    }
+    try {
+      const safe = normalizeQuestionImageUrl(trimmed);
+      previewImg.src = safe;
+      previewRow.hidden = false;
+      imageStatus.textContent = isUploaded
+        ? `Ảnh tải lên (${Math.max(1, Math.round(safe.length * 0.75 / 1024))} KB)`
+        : 'Xem trước ảnh từ liên kết';
+    } catch (error) {
+      previewImg.removeAttribute('src');
+      previewRow.hidden = false;
+      imageStatus.textContent = error.message;
+    }
+  }
+
+  function setCardImage(card, imageValue) {
+    const urlInput = card.querySelector('[name="imageUrl"]');
+    const fileInput = card.querySelector('[name="imageFile"]');
+    const raw = String(imageValue || '').trim();
+    fileInput.value = '';
+    if (raw.startsWith('data:image/')) {
+      card.dataset.uploadedImage = raw;
+      urlInput.value = '';
+      updateCardImagePreview(card, raw, true);
+    } else {
+      card.dataset.uploadedImage = '';
+      urlInput.value = raw;
+      updateCardImagePreview(card, raw, false);
+    }
+  }
+
   function addQuestion(focus = false, initial = null) {
     const card = byId('lesson-question-template').content.firstElementChild.cloneNode(true);
+    card.dataset.uploadedImage = '';
     card.querySelector('.lesson-remove-question').addEventListener('click', () => {
       const next = card.nextElementSibling || card.previousElementSibling;
       card.remove();
       numberQuestions();
+      manualDirty = true;
+      persistManualDraft();
       next?.querySelector('input').focus();
+    });
+    const urlInput = card.querySelector('[name="imageUrl"]');
+    const fileInput = card.querySelector('[name="imageFile"]');
+    const clearImgBtn = card.querySelector('.lesson-image-clear');
+    const previewImg = card.querySelector('.lesson-image-preview');
+    const imageStatus = card.querySelector('.lesson-image-status');
+    previewImg.addEventListener('error', () => {
+      if (previewImg.getAttribute('src')) imageStatus.textContent = 'Không tải được ảnh từ đường dẫn này.';
+    });
+    urlInput.addEventListener('input', () => {
+      card.dataset.uploadedImage = '';
+      fileInput.value = '';
+      updateCardImagePreview(card, urlInput.value, false);
+    });
+    fileInput.addEventListener('change', async () => {
+      const selected = fileInput.files?.[0];
+      if (!selected) return;
+      try {
+        imageStatus.textContent = 'Đang xử lý ảnh...';
+        card.querySelector('.lesson-image-preview-row').hidden = false;
+        const compressed = await compressQuestionImage(selected);
+        setCardImage(card, compressed);
+        manualDirty = true;
+        persistManualDraft();
+      } catch (error) {
+        fileInput.value = '';
+        imageStatus.textContent = error.message;
+      }
+    });
+    clearImgBtn.addEventListener('click', () => {
+      setCardImage(card, '');
+      manualDirty = true;
+      persistManualDraft();
     });
     if (initial) {
       card.querySelector('[name="question"]').value = initial.question || '';
       ['a', 'b', 'c', 'd'].forEach((key, index) => {
         card.querySelector(`[name="${key}"]`).value = initial.options?.[index] || '';
       });
-      card.querySelector('[name="correct"]').value = Number.isInteger(initial.correctIndex) ? String(initial.correctIndex) : '';
+      card.querySelector('[name="correct"]').value = Number.isInteger(initial.correctIndex) && initial.correctIndex >= 0
+        ? String(initial.correctIndex) : '';
       card.querySelector('[name="explanation"]').value = initial.explanation || '';
+      if (initial.imageUrl) setCardImage(card, initial.imageUrl);
     }
     questions.append(card);
     numberQuestions();
     if (focus) card.querySelector('input').focus();
   }
 
-  function resetManualForm() {
+  function resetManualForm(clearSavedDraft = false) {
+    clearTimeout(draftTimer);
     editingLesson = null;
+    manualDirty = false;
     manual.elements.namedItem('title').value = '';
     manual.elements.namedItem('grade').value = '3';
     manual.elements.namedItem('minutes').value = '15';
@@ -82,13 +296,64 @@ export function initializeLessonEditor(actions) {
     addQuestion();
     manualSubmit.textContent = 'Lưu bài học';
     manualCancel.hidden = true;
+    if (clearSavedDraft) clearLessonDraft();
+    refreshDraftBanner();
   }
 
   addQuestion();
-  add.addEventListener('click', () => addQuestion(true));
+  refreshDraftBanner();
+  add.addEventListener('click', () => {
+    addQuestion(true);
+    manualDirty = true;
+    persistManualDraft();
+  });
+  manual.addEventListener('input', () => {
+    manualDirty = true;
+    if (draftBanner) draftBanner.hidden = true;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(persistManualDraft, 250);
+  });
+  manual.addEventListener('change', () => {
+    manualDirty = true;
+    persistManualDraft();
+  });
+  draftRestore?.addEventListener('click', () => {
+    const draft = loadLessonDraft();
+    if (!draft) {
+      refreshDraftBanner();
+      return;
+    }
+    editingLesson = draft.editingMeta || (draft.editingId ? { id: draft.editingId, lessonTitle: draft.title } : null);
+    manual.elements.namedItem('title').value = draft.title || '';
+    manual.elements.namedItem('grade').value = String([3, 4, 5].includes(Number(draft.grade)) ? draft.grade : 3);
+    manual.elements.namedItem('minutes').value = String(Number(draft.minutes) > 0 ? draft.minutes : 15);
+    questions.replaceChildren();
+    for (const question of draft.questions) addQuestion(false, question);
+    manualSubmit.textContent = editingLesson ? 'Cập nhật bài học' : 'Lưu bài học';
+    manualCancel.hidden = !editingLesson;
+    manualDirty = true;
+    draftBanner.hidden = true;
+    setStatus('Đã khôi phục bản nháp chưa lưu.');
+    manual.elements.namedItem('title').focus();
+  });
+  draftDiscard?.addEventListener('click', () => {
+    clearLessonDraft();
+    refreshDraftBanner();
+    setStatus('Đã xóa bản nháp.');
+  });
   manualCancel.addEventListener('click', () => {
-    resetManualForm();
+    if (manualDirty && !confirm('Thầy/cô muốn hủy các thay đổi chưa lưu?')) return;
+    resetManualForm(true);
     setStatus('');
+  });
+  window.addEventListener('pagehide', persistManualDraft);
+  window.addEventListener('beforeunload', event => {
+    if (allowAutoReload || saving) return;
+    persistManualDraft();
+    if (manualDirty && hasMeaningfulLessonDraft(readManualSnapshot())) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
   });
 
   async function refreshManaged() {
@@ -171,7 +436,7 @@ export function initializeLessonEditor(actions) {
           delBtn.disabled = true;
           try {
             await actions.remove(lesson.id);
-            if (editingLesson?.id === lesson.id) resetManualForm();
+            if (editingLesson?.id === lesson.id) resetManualForm(true);
             await Promise.all([refreshManaged(), actions.refresh()]);
             setStatus(`Đã xóa bài “${lesson.lessonTitle}”.`);
           } catch (error) {
@@ -195,9 +460,11 @@ export function initializeLessonEditor(actions) {
 
   async function startEdit(id) {
     if (saving || !actions.loadOne) return;
+    if (manualDirty && editingLesson?.id !== id && !confirm('Thầy/cô đang có nội dung soạn chưa lưu. Thay thế bằng nội dung bài học này?')) return;
     setStatus('Đang tải nội dung bài học...');
     try {
       const detail = await actions.loadOne(id);
+      manualDirty = false;
       showMode(false);
       editingLesson = detail;
       manual.elements.namedItem('title').value = detail.lessonTitle;
@@ -207,6 +474,7 @@ export function initializeLessonEditor(actions) {
       for (const question of detail.questions) addQuestion(false, question);
       manualSubmit.textContent = 'Cập nhật bài học';
       manualCancel.hidden = false;
+      if (draftBanner) draftBanner.hidden = true;
       setStatus(`Đang sửa bài “${detail.lessonTitle}”. Bấm Cập nhật bài học để lưu.`);
       manual.elements.namedItem('title').focus();
     } catch (error) {
@@ -272,16 +540,12 @@ export function initializeLessonEditor(actions) {
     event.preventDefault();
     const value = name => manual.elements.namedItem(name).value;
     const input = {
-      grade: Number(value('grade')), title: value('title'), minutes: Number(value('minutes')),
-      questions: [...questions.children].map(card => {
-        const get = name => card.querySelector(`[name="${name}"]`).value;
-        return {
-          question: get('question'), options: ['a', 'b', 'c', 'd'].map(get),
-          correctIndex: get('correct') === '' ? -1 : Number(get('correct')), explanation: get('explanation')
-        };
-      })
+      grade: Number(value('grade')),
+      title: value('title'),
+      minutes: Number(value('minutes')),
+      questions: [...questions.children].map(readQuestionCard)
     };
-    publish([input], manual, resetManualForm);
+    publish([input], manual, () => resetManualForm(true));
   });
 
   templateButton.addEventListener('click', async () => {
@@ -335,5 +599,10 @@ export function initializeLessonEditor(actions) {
     });
   });
 
+  refreshManaged.refreshDraftBanner = refreshDraftBanner;
+  refreshManaged.prepareReload = () => {
+    persistManualDraft();
+    allowAutoReload = true;
+  };
   return refreshManaged;
 }

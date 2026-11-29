@@ -1,6 +1,7 @@
 import { database, ensureTableOnce, grade, json, loginClientKey } from '../lib/server.js';
 import { loadLesson, questionFeedback, validLessonId } from '../lib/lesson-store.js';
 import { DEFAULT_SCHOOL_ID, validSchoolId } from '../lib/schools.js';
+import { currentAcademicYear } from '../lib/academic-year.js';
 
 export function createSubmitHandler(getDatabase = database, prepare = ensureTableOnce) {
 return async function handler(request, response) {
@@ -28,8 +29,9 @@ return async function handler(request, response) {
       response.setHeader('Retry-After', '900');
       return json(response, 429, { error: 'TOO_MANY_SUBMISSIONS' });
     }
-    const inserted = await sql`INSERT INTO quiz_attempts (id, lesson_id, student_name, class_name, answers, correct_count, total_questions, score, time_taken_seconds, school_id)
-      VALUES (${id}, ${lessonId}, ${name.trim()}, ${className.trim()}, ${JSON.stringify(answers)}::jsonb, ${result.correctCount}, ${result.totalQuestions}, ${result.score}, ${duration}, ${schoolId})
+    const academicYear = currentAcademicYear();
+    const inserted = await sql`INSERT INTO quiz_attempts (id, lesson_id, student_name, class_name, answers, correct_count, total_questions, score, time_taken_seconds, academic_year, school_id)
+      VALUES (${id}, ${lessonId}, ${name.trim()}, ${className.trim()}, ${JSON.stringify(answers)}::jsonb, ${result.correctCount}, ${result.totalQuestions}, ${result.score}, ${duration}, ${academicYear}, ${schoolId})
       ON CONFLICT (id) DO NOTHING RETURNING id`;
     if (inserted.length === 0) {
       const [existing] = await sql`SELECT lesson_id, student_name, original_student_name, class_name, original_class_name, answers, school_id FROM quiz_attempts WHERE id = ${id}`;

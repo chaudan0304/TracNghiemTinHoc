@@ -85,7 +85,7 @@ test('teacher class scope applies to reads and admin tools, and score edits are 
     assert.deepEqual(queries[1].values, [username]);
     assert.match(queries[2].text, /SET student_name = \?, class_name = \?/);
     assert.doesNotMatch(queries[2].text, /SET score|original_score/);
-    assert.deepEqual(queries[2].values, ['An đúng', '4A1', 'quynh-loc', 'An đúng', '4A1', 'An sai', '4A1', 'quynh-loc']);
+    assert.deepEqual(queries[2].values, ['An đúng', '4A1', 'quynh-loc', null, null, null, null, 'An đúng', '4A1', 'An sai', '4A1', 'quynh-loc', null, null, null, null]);
     return [[], [], [{ updated_count: 2, target_exists: false }]];
   };
   const handler = createTeacherHandler(() => sql, async () => {});

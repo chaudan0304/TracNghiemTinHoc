@@ -19,6 +19,7 @@ body {
   color: var(--text);
   min-height: 100vh;
   padding-bottom: 40px;
+  overflow-x: hidden;
 }
 header {
   background: white;
@@ -89,7 +90,7 @@ label {
   margin-bottom: 6px;
   color: var(--primary-dark);
 }
-input, select {
+input:not([type="checkbox"]):not([type="radio"]), select {
   width: 100%;
   padding: 12px 16px;
   border-radius: 12px;
@@ -98,6 +99,14 @@ input, select {
   font-size: 1rem;
   outline: none;
   transition: border-color 0.2s;
+}
+input[type="checkbox"], input[type="radio"] {
+  width: auto;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--primary);
 }
 input:focus, select:focus {
   border-color: var(--accent);
@@ -410,9 +419,11 @@ tbody tr:hover {
 }
 .logout-btn:hover { color: #b91c1c; }
 @media (max-width: 760px) {
-  header { grid-template-columns: minmax(0, 1fr) auto; }
-  .header-title { grid-column: 1 / -1; grid-row: 2; }
+  header { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 14px; }
+  .back-link { min-height: 44px; padding: 8px 12px; font-size: 0.9rem; }
+  .header-title { grid-column: 1 / -1; grid-row: 2; font-size: 1.08rem; }
   .account-menu { grid-column: 2; grid-row: 1; }
+  .account-popover { max-width: calc(100vw - 28px); }
 }
 
 /* Tabs & Ranking Styles */
@@ -692,13 +703,29 @@ th[aria-sort] .ranking-sort {
 .account-state { display: inline-block; border-radius: 6px; padding: 4px 8px; font-size: .8rem; font-weight: 600; background: #dcfce7; color: #166534; }
 .account-state.is-inactive { background: #f1f5f9; color: #475569; }
 #account-table .btn { white-space: nowrap; }
-.school-toolbar { display: flex; align-items: center; gap: 12px; margin: 16px 0; flex-wrap: wrap; }
-.school-toolbar select { max-width: 100%; min-width: 220px; flex: 1; }
+.school-toolbar { display: flex; align-items: center; gap: 12px 16px; margin: 16px 0; flex-wrap: wrap; }
+.school-toolbar-item { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; min-width: 0; }
+.school-toolbar-item label { margin-bottom: 0; white-space: nowrap; }
+.school-toolbar select { max-width: 100%; min-width: 180px; flex: 1; }
+.lesson-draft-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 12px 14px; margin-bottom: 14px; border-radius: 12px; border: 1.5px solid #fcd34d; background: #fffbeb; color: #78350f; font-weight: 700; font-size: 0.92rem; }
+.lesson-draft-banner[hidden] { display: none; }
+.lesson-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.lesson-image-field { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.lesson-image-preview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: #f8fffb; }
+.lesson-image-preview-row[hidden] { display: none; }
+.lesson-image-preview { max-width: 180px; max-height: 110px; object-fit: contain; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; }
+.lesson-image-preview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 700; color: var(--muted); }
+.question-stat-image { display: block; max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 10px; border: 1px solid #cdebdc; background: #fff; margin: 0 0 10px; padding: 4px; }
 #school-manager { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
 #school-form { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
-#school-form .form-group { flex: 1 1 220px; }
+#school-form .form-group { flex: 1 1 220px; margin: 0; }
+#school-form label:not(.form-group) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; cursor: pointer; }
 #school-list { list-style: none; padding: 0; }
-#school-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+#school-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+dialog { max-height: calc(100vh - 24px); overflow-y: auto; }
+dialog .filter-item { flex-direction: column; align-items: stretch; gap: 4px; }
+dialog .filter-item label { margin-bottom: 2px; }
+#question-stats-list > article { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   #account-fields { padding: 16px; }
   #account-fields .lesson-editor-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }

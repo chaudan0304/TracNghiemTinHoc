@@ -86,12 +86,13 @@ export function createLessonsHandler(getDatabase = database) {
             lessons: rows.map(lesson => ({
               ...publicLessonSummary(lesson),
               hidden: Boolean(lesson.hidden),
+              replacedByLessonId: lesson.replacedByLessonId ?? null,
               editable: canManageLesson(teacher, lesson)
             }))
           });
         }
         return json(response, 200, {
-          lessons: rows.filter(lesson => !lesson.hidden).map(publicLessonSummary)
+          lessons: rows.filter(lesson => !lesson.hidden && !lesson.replacedByLessonId).map(publicLessonSummary)
         });
       }
       if (!validLessonId(id)) return json(response, 400, { error: 'INVALID_LESSON' });
@@ -122,9 +123,14 @@ export function createLessonsHandler(getDatabase = database) {
       if (lesson.hidden) return json(response, 404, { error: 'LESSON_NOT_FOUND' });
       return json(response, 200, {
         id: lesson.id, grade: lesson.grade, lessonTitle: lesson.lessonTitle, authorName: lesson.authorName ?? null,
+        ...(lesson.replacedByLessonId ? { redirectLessonId: lesson.replacedByLessonId } : {}),
         subjectBadge: lesson.subjectBadge, gameTitle: lesson.gameTitle,
         timeLimitSeconds: lesson.timeLimitSeconds, pointsPerQuestion: lesson.pointsPerQuestion,
-        questions: lesson.questions.map(({ question, options }) => ({ question, options }))
+        questions: lesson.questions.map(({ question, options, imageUrl }) => ({
+          question,
+          options,
+          ...(imageUrl ? { imageUrl } : {})
+        }))
       });
     } catch (error) {
       if (error instanceof LessonInputError) return json(response, 400, { error: 'INVALID_LESSONS', message: error.message });

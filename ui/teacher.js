@@ -1,4 +1,5 @@
 import './compat.js';
+import { currentAcademicYear } from '../lib/academic-year.js';
 import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/score-levels.js';
     import { csvCell } from '../lib/csv.js';
     import { initializeLessonEditor } from './lesson-editor.js';
@@ -68,6 +69,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     });
     const classFilter = document.getElementById('class-filter');
     const searchInput = document.getElementById('search-input');
+    const academicYearSelect = document.getElementById('result-academic-year');
     const refreshBtn = document.getElementById('refresh-btn');
     const exportBtn = document.getElementById('export-btn');
     const loadMoreBtn = document.getElementById('load-more-btn');
@@ -156,19 +158,30 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
 
     async function api(url, options = {}) {
       const schoolId = teacherIdentity ? schoolManagement.id : '';
+      const academicYear = teacherIdentity ? academicYearSelect.value : '';
       let schoolScoped = false;
+      let yearScoped = false;
       if (url.startsWith('/api/teacher') && schoolId) {
         const target = new URL(url, location.origin);
         const type = target.searchParams.get('type');
         if (!['schools', 'accounts'].includes(type)) {
           if (!options.method || options.method === 'GET') {
             target.searchParams.set('schoolId', schoolId);
+            if (academicYear && !['academic-years', 'student-history'].includes(type)) {
+              target.searchParams.set('academicYear', academicYear);
+              yearScoped = true;
+            }
             url = target.pathname + target.search;
             schoolScoped = true;
           } else if (options.body) {
             const body = JSON.parse(options.body);
             if (['edit-student', 'merge-students'].includes(body.action) || options.method === 'DELETE') {
-              options = { ...options, body: JSON.stringify({ ...body, schoolId }) };
+              const nextBody = { ...body, schoolId };
+              if (['edit-student', 'merge-students'].includes(body.action) && academicYear && academicYear !== 'ALL') {
+                nextBody.academicYear = academicYear;
+                yearScoped = true;
+              }
+              options = { ...options, body: JSON.stringify(nextBody) };
               schoolScoped = true;
             }
           }
@@ -180,9 +193,11 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       });
       const data = await res.json().catch(() => ({}));
       if (schoolScoped && schoolId !== schoolManagement.id) throw new Error('Trường đang xem đã thay đổi. Hãy tải lại bảng.');
+      if (yearScoped && academicYear !== academicYearSelect.value) throw new Error('Năm học đang xem đã thay đổi. Hãy tải lại bảng.');
       if (!res.ok) {
         const errorMap = {
           INVALID_SCHOOL: 'Hãy kiểm tra trường học và tên trường (tối đa 180 ký tự).',
+          INVALID_ACADEMIC_YEAR: 'Năm học đã chọn không hợp lệ.',
           SCHOOL_NOT_FOUND: 'Không tìm thấy trường học. Hãy tải lại danh sách.',
           SCHOOL_ALREADY_EXISTS: 'Tên trường đã có trong danh sách. Hãy chọn Sửa để cập nhật.',
           INVALID_PASSWORD: 'Tên đăng nhập hoặc mật khẩu chưa đúng, hoặc tài khoản đã bị khóa.',
@@ -207,6 +222,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           UNAUTHORIZED: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
         };
         if (data.error === 'UNAUTHORIZED' && teacherIdentity) {
+          loadManagedLessons.prepareReload?.();
           teacherIdentity = null;
           showLogin();
           location.reload();
@@ -234,7 +250,10 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         entry.view.hidden = entry.name !== tab;
       }
       if (tab === 'ranking' && !isRankingLoaded) fetchRankingData();
-      if (tab === 'create') loadManagedLessons();
+      if (tab === 'create') {
+        loadManagedLessons.refreshDraftBanner?.();
+        loadManagedLessons();
+      }
       if (tab === 'accounts') loadTeacherAccounts();
       if (tab === 'history') loadStudentHistory();
     }
@@ -258,7 +277,41 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       if (viewMode && (currentTab === 'create' || currentTab === 'accounts')) switchTab('lessons');
     }
     const loadTeacherAccounts = initializeTeacherAccounts(api);
-    const schoolManagement = initializeSchools(api, () => {
+    async function loadAcademicYears(preservePrevious = false) {
+      const previous = preservePrevious ? academicYearSelect.value : '';
+      const fallback = currentAcademicYear();
+      academicYearSelect.replaceChildren();
+      let currentYear = fallback;
+      let years = [];
+      try {
+        const data = await api('/api/teacher?type=academic-years');
+        currentYear = data.currentYear || fallback;
+        years = Array.isArray(data.years) ? data.years : [];
+      } catch {
+        years = [];
+      }
+      const countMap = new Map(years.map(item => [item.academic_year, Number(item.attempt_count) || 0]));
+      const orderedYears = Array.from(new Set([currentYear, ...years.map(item => item.academic_year)]))
+        .sort((a, b) => b.localeCompare(a));
+      for (const year of orderedYears) {
+        const count = countMap.get(year) || 0;
+        const tag = year === currentYear ? `hiện tại${count ? ` · ${count} lượt` : ''}` : `${count} lượt`;
+        academicYearSelect.add(new Option(`Năm học ${year} (${tag})`, year));
+      }
+      academicYearSelect.add(new Option('Tất cả năm học', 'ALL'));
+
+      const currentHasData = (countMap.get(currentYear) || 0) > 0;
+      const latestWithData = orderedYears.find(year => (countMap.get(year) || 0) > 0);
+      if (previous && (previous === 'ALL' || orderedYears.includes(previous))) {
+        academicYearSelect.value = previous;
+      } else if (currentHasData || !latestWithData) {
+        academicYearSelect.value = currentYear;
+      } else {
+        academicYearSelect.value = latestWithData;
+      }
+    }
+
+    function resetDashboardResultsState() {
       isRankingLoaded = false;
       studentRankingLoaded = false;
       rawClassRankings = [];
@@ -266,9 +319,20 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       allRows = [];
       for (const dialog of [editDialog, mergeDialog, attemptsDialog]) if (dialog.open) dialog.close();
       updateClassFilterOptions([]);
+    }
+
+    const schoolManagement = initializeSchools(api, async () => {
+      resetDashboardResultsState();
+      await loadAcademicYears(true);
       fetchResults(true);
       if (currentTab === 'ranking') fetchRankingData();
       if (currentTab === 'history') loadStudentHistory();
+    });
+
+    academicYearSelect.addEventListener('change', () => {
+      resetDashboardResultsState();
+      fetchResults(true);
+      if (currentTab === 'ranking') fetchRankingData();
     });
     const loadStudentHistory = initializeStudentHistory(api);
 
@@ -652,7 +716,8 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       const field = editClassField();
       field.value = student.class_name;
       editClassLabel.htmlFor = field.id;
-      editSourceLabel.textContent = `Thay đổi áp dụng cho ${student.total_attempts} lượt làm của “${student.student_name}” (lớp ${student.class_name}).`;
+      const yearScope = academicYearLabel() ? ` (${academicYearLabel().toLowerCase()})` : '';
+      editSourceLabel.textContent = `Thay đổi áp dụng cho ${student.total_attempts} lượt làm${yearScope} của “${student.student_name}” (lớp ${student.class_name}).`;
       editStatus.textContent = '';
       editSubmit.disabled = true;
       mergeFeedback.hidden = true;
@@ -715,7 +780,8 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
 
     function openStudentMerge(student) {
       mergeSource = student;
-      mergeSourceLabel.textContent = `Chuyển ${student.total_attempts} lượt làm của “${student.student_name}” (lớp ${student.class_name}) sang tên thầy/cô chọn. Điểm và đáp án của từng lượt được giữ nguyên.`;
+      const yearScope = academicYearLabel() ? ` (${academicYearLabel().toLowerCase()})` : '';
+      mergeSourceLabel.textContent = `Chuyển ${student.total_attempts} lượt làm${yearScope} của “${student.student_name}” (lớp ${student.class_name}) sang tên thầy/cô chọn. Điểm và đáp án của từng lượt được giữ nguyên.`;
       const classmates = rawStudentRankings
         .filter(item => item.class_name === student.class_name && item.student_name !== student.student_name)
         .sort((a, b) => tableSortCollator.compare(a.student_name, b.student_name));
@@ -881,10 +947,21 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       return loadGlobalScript('/assets/lesson-workbook.js', 'QuizLessonWorkbook');
     }
 
+    function academicYearLabel() {
+      const value = academicYearSelect.value;
+      if (!value) return '';
+      return value === 'ALL' ? 'Tất cả năm học' : `Năm học ${value}`;
+    }
+
+    function academicYearSlug() {
+      const value = academicYearSelect.value;
+      return value && value !== 'ALL' ? `_Nam_${value}` : '';
+    }
+
     async function downloadReport(format, filename, title, scope, rows) {
       const schoolName = schoolManagement.name;
-      scope = [schoolName, scope].filter(Boolean).join(' · ');
-      filename = schoolName + '-' + filename;
+      scope = [schoolName, academicYearLabel(), scope].filter(Boolean).join(' · ');
+      filename = schoolName + '-' + filename + academicYearSlug();
       let blob;
       if (format === 'csv') {
         rows = [rows[0].concat('Trường học'), ...rows.slice(1).map(row => row.concat(schoolName))];
@@ -1025,8 +1102,13 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     }
 
     async function loadLessonList() {
-      const data = await api('/api/lessons');
-      lessonCatalog = data.lessons.map(lesson => ({ id: lesson.id, grade: String(lesson.grade), title: lessonDisplayTitle(lesson) }));
+      const data = await api('/api/lessons?manage=1');
+      const active = data.lessons.filter(lesson => !lesson.hidden && !lesson.replacedByLessonId);
+      const previous = data.lessons.filter(lesson => lesson.replacedByLessonId);
+      lessonCatalog = [...active, ...previous].map(lesson => ({
+        id: lesson.id, grade: String(lesson.grade),
+        title: lessonDisplayTitle(lesson) + (lesson.replacedByLessonId ? ' (Bộ cũ)' : '')
+      }));
       renderLessonOptions();
     }
 
@@ -1107,7 +1189,16 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           if (index === q.correctIndex) line.style.color = '#047857';
           options.append(line);
         });
-        card.append(title, summary, bar, options);
+        card.append(title);
+        if (q.imageUrl) {
+          const img = document.createElement('img');
+          img.className = 'question-stat-image';
+          img.src = q.imageUrl;
+          img.alt = `Ảnh minh họa câu ${q.questionIndex + 1}`;
+          img.loading = 'lazy';
+          card.append(img);
+        }
+        card.append(summary, bar, options);
         questionStatsList.append(card);
       }
     }
@@ -1299,6 +1390,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     async function showDashboard(identity) {
       teacherIdentity = identity;
       await schoolManagement.load(identity);
+      await loadAcademicYears(false);
       tabAccountsBtn.hidden = identity.role !== 'admin';
       tabHistoryBtn.hidden = identity.role !== 'admin';
       document.getElementById('result-actions-heading').hidden = identity.role !== 'admin';
@@ -1386,6 +1478,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       try {
         const updated = await api('/api/teacher', { method: 'POST', body: JSON.stringify(data) });
         if (updated.passwordChanged) {
+          loadManagedLessons.prepareReload?.();
           personalForm.reset();
           location.reload();
           return;

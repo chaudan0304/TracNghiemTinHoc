@@ -6,6 +6,7 @@ import { EXCELLENT_SCORE } from '../lib/score-levels.js';
 import { summarizeQuestionResponses } from '../lib/question-stats.js';
 import { DEFAULT_SCHOOL_ID, handleSchools, validSchoolId } from '../lib/schools.js';
 import { migrateSchools } from '../lib/school-migration.js';
+import { currentAcademicYear, parseAcademicYearFilter } from '../lib/academic-year.js';
 
 export function createTeacherHandler(getDatabase = database, prepare = ensureTableOnce) {
 return async function handler(request, response) {
@@ -42,6 +43,16 @@ return async function handler(request, response) {
       return json(response, 403, { error: 'FORBIDDEN' });
     }
     const schoolId = identity.role === 'admin' ? (requestedSchool || DEFAULT_SCHOOL_ID) : identity.schoolId;
+    let yearFilter;
+    try {
+      yearFilter = parseAcademicYearFilter(params?.get('academicYear') ?? request.body?.academicYear);
+    } catch (error) {
+      if (error.message === 'INVALID_ACADEMIC_YEAR') return json(response, 400, { error: 'INVALID_ACADEMIC_YEAR' });
+      throw error;
+    }
+    const targetYear = yearFilter?.year ?? null;
+    const yearStart = yearFilter?.start ?? null;
+    const yearEnd = yearFilter?.end ?? null;
     if (type === 'student-history') {
       const before = params.get('before');
       if (before !== null && !/^[1-9]\d{0,17}$/.test(before)) {
@@ -83,6 +94,20 @@ return async function handler(request, response) {
     const sql = getDatabase();
     await prepare(sql);
     const scope = identity.classes === null ? null : JSON.stringify(identity.classes);
+    if (request.method === 'GET' && type === 'academic-years') {
+      const years = await sql`SELECT COALESCE(
+        academic_year,
+        (EXTRACT(YEAR FROM (submitted_at AT TIME ZONE 'Asia/Ho_Chi_Minh' - interval '7 months'))::int)::text
+          || '-' || (EXTRACT(YEAR FROM (submitted_at AT TIME ZONE 'Asia/Ho_Chi_Minh' - interval '7 months'))::int + 1)::text
+      ) AS academic_year,
+      COUNT(*)::int AS attempt_count
+      FROM quiz_attempts
+      WHERE school_id = ${schoolId}
+      AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)
+      GROUP BY 1
+      ORDER BY 1 DESC`;
+      return json(response, 200, { currentYear: currentAcademicYear(), years });
+    }
     if (isEdit) {
       const { sourceName, className, targetName, targetClass } = request.body;
       const [, , [result]] = await sql.transaction(tx => [
@@ -92,6 +117,7 @@ return async function handler(request, response) {
           SELECT EXISTS (
             SELECT 1 FROM quiz_attempts
             WHERE student_name = ${targetName.trim()} AND class_name = ${targetClass.trim()} AND school_id = ${schoolId}
+              AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
           ) AS already_exists
         ), updated AS (
           UPDATE quiz_attempts AS source
@@ -100,6 +126,7 @@ return async function handler(request, response) {
             original_class_name = COALESCE(source.original_class_name, source.class_name)
           FROM target
           WHERE source.student_name = ${sourceName} AND source.class_name = ${className} AND source.school_id = ${schoolId}
+            AND (${targetYear}::text IS NULL OR source.academic_year = ${targetYear} OR (source.academic_year IS NULL AND source.submitted_at >= ${yearStart}::timestamptz AND source.submitted_at < ${yearEnd}::timestamptz))
             AND NOT target.already_exists
           RETURNING source.id
         ) SELECT (SELECT COUNT(*)::int FROM updated) AS updated_count, already_exists AS target_exists
@@ -119,9 +146,11 @@ return async function handler(request, response) {
           UPDATE quiz_attempts AS source
           SET student_name = ${targetName}, original_student_name = COALESCE(source.original_student_name, source.student_name)
           WHERE source.student_name = ${sourceName} AND source.class_name = ${className} AND source.school_id = ${schoolId}
+            AND (${targetYear}::text IS NULL OR source.academic_year = ${targetYear} OR (source.academic_year IS NULL AND source.submitted_at >= ${yearStart}::timestamptz AND source.submitted_at < ${yearEnd}::timestamptz))
             AND EXISTS (
               SELECT 1 FROM quiz_attempts AS target
               WHERE target.student_name = ${targetName} AND target.class_name = source.class_name AND target.school_id = source.school_id
+                AND (${targetYear}::text IS NULL OR target.academic_year = ${targetYear} OR (target.academic_year IS NULL AND target.submitted_at >= ${yearStart}::timestamptz AND target.submitted_at < ${yearEnd}::timestamptz))
             )
           RETURNING source.id
         ) SELECT COUNT(*)::int AS merged_count FROM moved`
@@ -149,6 +178,7 @@ return async function handler(request, response) {
         const rows = await sql`SELECT lesson_id, correct_count, total_questions, score, time_taken_seconds, submitted_at
           FROM quiz_attempts WHERE student_name = ${studentName} AND class_name = ${className}
           AND school_id = ${schoolId}
+          AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
           AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)
           ORDER BY submitted_at DESC, id DESC LIMIT ${pageSize + 1} OFFSET ${offset}`;
         return json(response, 200, { rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize });
@@ -158,14 +188,15 @@ return async function handler(request, response) {
         const className = requestedClass;
         if (className.length > 30) return json(response, 400, { error: 'INVALID_FILTER' });
 
-        const { gradeTotals, lessonIdsByGrade } = await loadRankingCatalog(sql);
+        const { gradeTotals, lessonIdsByGrade, aliases } = await loadRankingCatalog(sql);
         const catalog = JSON.stringify(lessonIdsByGrade);
+        const revisions = JSON.stringify(aliases);
 
         if (mode === 'student') {
           const students = await sql`SELECT student_name,
             class_name,
-            COUNT(DISTINCT lesson_id) FILTER (
-              WHERE jsonb_exists(${catalog}::jsonb -> COALESCE(substring(class_name FROM '^[^0-9]*([345])'), 'all'), lesson_id)
+            COUNT(DISTINCT progress_lesson_id) FILTER (
+              WHERE jsonb_exists(${catalog}::jsonb -> COALESCE(substring(class_name FROM '^[^0-9]*([345])'), 'all'), progress_lesson_id)
             )::int AS completed_lessons,
             COUNT(*)::int AS total_attempts,
             COALESCE(ROUND(AVG(score), 1), 0)::float AS avg_score,
@@ -173,8 +204,10 @@ return async function handler(request, response) {
             COALESCE(ROUND(AVG(time_taken_seconds)), 0)::int AS avg_time_seconds,
             MAX(submitted_at) AS latest_submission
             FROM quiz_attempts
+            CROSS JOIN LATERAL (SELECT COALESCE(${revisions}::jsonb ->> lesson_id, lesson_id) AS progress_lesson_id) AS progress
             WHERE (${className} = '' OR ${className} = 'ALL' OR class_name = ${className})
             AND school_id = ${schoolId}
+            AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
           AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)
             GROUP BY student_name, class_name
             ORDER BY avg_score DESC,
@@ -184,8 +217,8 @@ return async function handler(request, response) {
 
         const classes = await sql`SELECT class_name,
           COUNT(DISTINCT student_name)::int AS student_count,
-          COUNT(DISTINCT lesson_id) FILTER (
-            WHERE jsonb_exists(${catalog}::jsonb -> COALESCE(substring(class_name FROM '^[^0-9]*([345])'), 'all'), lesson_id)
+          COUNT(DISTINCT progress_lesson_id) FILTER (
+            WHERE jsonb_exists(${catalog}::jsonb -> COALESCE(substring(class_name FROM '^[^0-9]*([345])'), 'all'), progress_lesson_id)
           )::int AS completed_lessons,
           COUNT(*)::int AS total_attempts,
           COALESCE(ROUND(AVG(score), 1), 0)::float AS avg_score,
@@ -193,7 +226,9 @@ return async function handler(request, response) {
           COUNT(*) FILTER (WHERE score >= ${EXCELLENT_SCORE})::int AS good_count,
           MAX(submitted_at) AS latest_submission
           FROM quiz_attempts
+          CROSS JOIN LATERAL (SELECT COALESCE(${revisions}::jsonb ->> lesson_id, lesson_id) AS progress_lesson_id) AS progress
           WHERE school_id = ${schoolId}
+          AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
           AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)
           GROUP BY class_name
           ORDER BY (COUNT(*) FILTER (WHERE score >= ${EXCELLENT_SCORE}))::numeric / COUNT(*) DESC,
@@ -208,6 +243,7 @@ return async function handler(request, response) {
         const classes = await sql`SELECT DISTINCT class_name FROM quiz_attempts
           WHERE lesson_id = ${lessonId}
           AND school_id = ${schoolId}
+          AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
           AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)
           ORDER BY class_name`;
         return json(response, 200, { classes: classes.map(row => row.class_name) });
@@ -227,6 +263,7 @@ return async function handler(request, response) {
           AND (${className} = '' OR attempt.class_name = ${className})
           AND (${search} = '' OR position(lower(${search}) in lower(attempt.student_name)) > 0)
           AND attempt.school_id = ${schoolId}
+          AND (${targetYear}::text IS NULL OR attempt.academic_year = ${targetYear} OR (attempt.academic_year IS NULL AND attempt.submitted_at >= ${yearStart}::timestamptz AND attempt.submitted_at < ${yearEnd}::timestamptz))
           AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(attempt.class_name))), true)
           GROUP BY item.ordinal, item.answer`;
         return json(response, 200, { questions: summarizeQuestionResponses(lesson, counts) });
@@ -240,6 +277,7 @@ return async function handler(request, response) {
           AND (${className} = '' OR class_name = ${className})
           AND (${search} = '' OR position(lower(${search}) in lower(student_name)) > 0)
           AND school_id = ${schoolId}
+          AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
           AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)`;
         return json(response, 200, { stats: {
           total: row.total,
@@ -253,6 +291,7 @@ return async function handler(request, response) {
         AND (${className} = '' OR class_name = ${className})
         AND (${search} = '' OR position(lower(${search}) in lower(student_name)) > 0)
         AND school_id = ${schoolId}
+        AND (${targetYear}::text IS NULL OR academic_year = ${targetYear} OR (academic_year IS NULL AND submitted_at >= ${yearStart}::timestamptz AND submitted_at < ${yearEnd}::timestamptz))
           AND COALESCE(jsonb_exists(${scope}::jsonb, upper(btrim(class_name))), true)
         ORDER BY submitted_at DESC, id DESC LIMIT 100 OFFSET ${offset}`;
       return json(response, 200, { rows });
@@ -281,12 +320,14 @@ function validMergeValue(value, maxLength) {
 async function loadRankingCatalog(sql) {
   const lessons = await listLessons(sql);
   const lessonIdsByGrade = { '3': [], '4': [], '5': [], all: [] };
-  for (const { id, grade } of lessons) {
+  const aliases = Object.fromEntries(lessons.filter(lesson => lesson.replacesLessonId).map(lesson => [lesson.id, lesson.replacesLessonId]));
+  for (const { id, grade, replacesLessonId } of lessons) {
+    if (replacesLessonId) continue;
     lessonIdsByGrade.all.push(id);
     lessonIdsByGrade[grade]?.push(id);
   }
   const gradeTotals = Object.fromEntries(Object.entries(lessonIdsByGrade).map(([grade, lessons]) => [grade, lessons.length]));
-  return { gradeTotals, lessonIdsByGrade };
+  return { gradeTotals, lessonIdsByGrade, aliases };
 }
 
 export default createTeacherHandler();
