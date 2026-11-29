@@ -1,7 +1,8 @@
-export function initializeStudentHistory(api) {
+export function initializeStudentHistory(api, schoolContext = null) {
   const byId = id => document.getElementById(id);
   const container = byId('student-history-table-container');
   const rows = byId('student-history-rows');
+  const schoolHeading = byId('student-history-school-heading');
   const labels = Array.from(container.querySelectorAll('th'), heading => heading.textContent);
   const refresh = byId('student-history-refresh');
   const more = byId('student-history-more');
@@ -25,6 +26,7 @@ export function initializeStudentHistory(api) {
   async function load(reset) {
     if (!reset && !nextBefore) return;
     const request = ++loadId;
+    const showSchool = Boolean(schoolContext?.isAll?.());
     refresh.disabled = more.disabled = true;
     status.textContent = 'Đang tải lịch sử…';
     try {
@@ -32,12 +34,16 @@ export function initializeStudentHistory(api) {
       const data = await api('/api/teacher?type=student-history' + suffix);
       if (request !== loadId) return;
       if (reset) rows.replaceChildren();
+      if (schoolHeading) schoolHeading.hidden = !showSchool;
       for (const entry of data.entries) {
         const row = rows.insertRow();
         row.setAttribute('role', 'row');
         row.insertCell().textContent = dateFormat.format(new Date(entry.changed_at));
         row.insertCell().textContent = entry.actor_username || 'Không xác định';
         row.insertCell().textContent = entry.action === 'merge-students' ? 'Gộp tên' : 'Sửa thông tin';
+        const schoolCell = row.insertCell();
+        schoolCell.hidden = !showSchool;
+        schoolCell.textContent = showSchool ? (schoolContext?.label?.(entry.school_id) || entry.school_id || '') : '';
         appendStudent(row, entry.previous_name, entry.previous_class);
         appendStudent(row, entry.current_name, entry.current_class);
         row.insertCell().textContent = entry.attempt_count;

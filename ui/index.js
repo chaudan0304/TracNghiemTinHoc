@@ -165,10 +165,15 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
         tag.className = 'tag';
         tag.textContent = lesson.subjectBadge || 'TIN HỌC TIỂU HỌC';
         tags.append(tag);
-        if (lesson.schoolId) {
+        const lessonSchools = Array.isArray(lesson.schoolIds) && lesson.schoolIds.length
+          ? lesson.schoolIds
+          : (lesson.schoolId ? [lesson.schoolId] : []);
+        if (lessonSchools.length) {
           const schoolBadge = document.createElement('div');
           schoolBadge.className = 'tag tag-school';
-          schoolBadge.textContent = '🏫 Riêng trường';
+          schoolBadge.textContent = lessonSchools.length > 1
+            ? `🏫 Riêng ${lessonSchools.length} trường`
+            : '🏫 Riêng trường';
           tags.append(schoolBadge);
         }
 

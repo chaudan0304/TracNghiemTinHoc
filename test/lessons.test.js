@@ -124,24 +124,55 @@ test('custom lessons can be managed, edited, hidden from students, and deleted o
   process.env.SESSION_SECRET = 'manage-lessons-secret';
   process.env.ADMIN_PASSWORD = 'manage-lessons-admin';
 
-  const builtin = { ...normalizeNewLessons([{ ...input, title: 'Bài gốc hệ thống' }])[0] };
+  const builtinRoot = normalizeNewLessons([{ ...input, grade: 5, title: 'Bài gốc hệ thống' }])[0];
+  const builtin = {
+    ...builtinRoot, id: builtinRoot.id + '-v2', lessonTitle: 'Bài gốc hệ thống (Bộ mới)',
+    replacesLessonId: builtinRoot.id
+  };
+  builtinRoot.replacedByLessonId = builtin.id;
   const custom = {
     ...normalizeNewLessons([input])[0],
     authorName: 'Cô An',
-    authorUsername: 'gv.an'
+    authorUsername: 'gv.an',
+    schoolId: 'school-a'
   };
+  const otherTeacherLesson = {
+    ...normalizeNewLessons([{ ...input, title: 'Bài của người trùng tên' }])[0],
+    authorName: custom.authorName,
+    authorUsername: 'gv.khac',
+    schoolId: 'school-b'
+  };
+  const sameSchoolLesson = {
+    ...otherTeacherLesson,
+    ...normalizeNewLessons([{ ...input, title: 'Bài của giáo viên cùng trường' }])[0],
+    schoolId: 'school-a'
+  };
+  const sharedLesson = {
+    ...custom,
+    ...normalizeNewLessons([{ ...input, title: 'Bài dùng chung trước đây' }])[0],
+    schoolId: null
+  };
+  const legacyLesson = {
+    ...normalizeNewLessons([{ ...input, title: 'Bài cũ chỉ có tên hiển thị' }])[0],
+    authorName: custom.authorName
+  };
+  const otherSystemLessons = [3, 4].map(grade => normalizeNewLessons([{
+    ...input, grade, title: `Bài hệ thống lớp ${grade}`
+  }])[0]);
   let hasAttempts = false;
-  const store = new Map([[builtin.id, builtin], [custom.id, custom]]);
+  const store = new Map([builtinRoot, builtin, custom, otherTeacherLesson, sameSchoolLesson, sharedLesson, legacyLesson, ...otherSystemLessons].map(lesson => [lesson.id, lesson]));
   const sql = async (parts, ...values) => {
     const query = parts.join('?');
     if (query.includes('FROM teacher_accounts')) {
-      return [{ active: true, session_version: '123e4567-e89b-42d3-a456-426614174023', classes: ['4A1'], display_name: 'Cô An', subject: 'Tin học' }];
+      return [{ active: true, session_version: '123e4567-e89b-42d3-a456-426614174023', classes: ['4A1'], school_id: 'school-a', display_name: 'Cô An', subject: 'Tin học' }];
     }
+    if (query.includes('SELECT id FROM quiz_schools')) return [{ id: values[0] }];
     if (query.includes('ORDER BY position')) {
       return [...store.values()].map(item => ({
         id: item.id, grade: item.grade, lessonTitle: item.lessonTitle,
         authorName: item.authorName ?? null, authorUsername: item.authorUsername ?? null,
         hidden: Boolean(item.hidden), subjectBadge: item.subjectBadge,
+        replacedByLessonId: item.replacedByLessonId, schoolId: item.schoolId,
         timeLimitSeconds: item.timeLimitSeconds, questionCount: item.questions.length
       }));
     }
@@ -166,6 +197,23 @@ test('custom lessons can be managed, edited, hidden from students, and deleted o
     }
     assert.fail(query);
   };
+  sql.transaction = async build => {
+    const statements = build((parts, ...values) => ({ query: parts.join('?'), values }));
+    const [, , archive, insert] = statements;
+    assert.match(archive.query, /UPDATE quiz_lessons/);
+    assert.match(insert.query, /INSERT INTO quiz_lessons/);
+    const [document, oldId] = insert.values;
+    const previous = store.get(oldId);
+    if (previous.replacedByLessonId) return [[], [], [], []];
+    const next = JSON.parse(document);
+    for (const [id, item] of store) {
+      if (id === oldId || item.replacedByLessonId === oldId) {
+        store.set(id, { ...item, replacedByLessonId: next.id });
+      }
+    }
+    store.set(next.id, next);
+    return [[], [], [], [{ id: next.id }]];
+  };
 
   const handler = createLessonsHandler(() => sql);
   const teacherCookie = { cookie: 'teacher_session=' + teacherSessionToken('gv.an', '123e4567-e89b-42d3-a456-426614174023') };
@@ -177,11 +225,66 @@ test('custom lessons can be managed, edited, hidden from students, and deleted o
     return res;
   };
 
-  // Built-in lesson without author cannot be edited by teacher or deleted
+  // Only admin can edit the current system bank, and archived versions remain read-only.
   assert.equal((await send('PUT', '/api/lessons', { action: 'toggle-hidden', id: builtin.id, hidden: true }, teacherCookie)).code, 403);
   assert.equal((await send('DELETE', '/api/lessons?id=' + builtin.id, null, adminCookie)).code, 403);
+  assert.equal((await send('GET', `/api/lessons?id=${builtin.id}&edit=1`, null, teacherCookie)).code, 403);
+  assert.equal((await send('GET', `/api/lessons?id=${builtinRoot.id}&edit=1`, null, adminCookie)).code, 409);
+  const adminList = await send('GET', '/api/lessons?manage=1', null, adminCookie);
+  for (const lesson of otherSystemLessons) {
+    assert.equal(adminList.body.lessons.find(item => item.id === lesson.id).editable, true);
+    assert.equal((await send('GET', `/api/lessons?id=${lesson.id}&edit=1`, null, teacherCookie)).code, 403);
+    const edit = await send('GET', `/api/lessons?id=${lesson.id}&edit=1`, null, adminCookie);
+    assert.equal(edit.code, 200);
+    assert.equal(edit.body.systemLesson, true);
+    const saved = await send('PUT', '/api/lessons', {
+      ...input, id: lesson.id, grade: lesson.grade, title: lesson.lessonTitle,
+      questions: [{ ...input.questions[0], question: 'Câu hỏi đã sửa?' }]
+    }, adminCookie);
+    assert.equal(saved.code, 200);
+    assert.match(saved.body.id, new RegExp(`^lop-${lesson.grade}-revision-`));
+    assert.equal(store.get(saved.body.id).replacesLessonId, lesson.id);
+    assert.deepEqual(store.get(lesson.id).questions, lesson.questions);
+    assert.equal((await send('GET', `/api/lessons?id=${lesson.id}`)).body.redirectLessonId, saved.body.id);
+  }
+  const systemSummary = adminList.body.lessons.find(item => item.id === builtin.id);
+  assert.equal(systemSummary.editable, true);
+  assert.equal(systemSummary.systemLesson, true);
+  assert.equal((await send('GET', `/api/lessons?id=${builtin.id}&edit=1`, null, adminCookie)).body.systemLesson, true);
+  const systemInput = {
+    ...input, id: builtin.id, grade: 5, title: builtin.lessonTitle,
+    questions: [{ question: 'Phím nào xuống dòng?', options: ['Enter', 'Space', 'Shift', 'Tab'], correctIndex: 0 }]
+  };
+  assert.equal((await send('PUT', '/api/lessons', { ...systemInput, grade: 4 }, adminCookie)).code, 400);
+  const updatedSystem = await send('PUT', '/api/lessons', systemInput, adminCookie);
+  assert.equal(updatedSystem.code, 200);
+  const currentSystemId = updatedSystem.body.id;
+  assert.notEqual(currentSystemId, builtin.id);
+  assert.equal(store.get(currentSystemId).replacesLessonId, builtinRoot.id);
+  assert.equal(store.get(currentSystemId).questions[0].question, systemInput.questions[0].question);
+  assert.deepEqual(store.get(builtin.id).questions, builtin.questions);
+  assert.equal((await send('GET', `/api/lessons?id=${builtinRoot.id}`)).body.redirectLessonId, currentSystemId);
+  assert.equal((await send('GET', `/api/lessons?id=${builtin.id}`)).body.redirectLessonId, currentSystemId);
+  assert.equal((await send('PUT', '/api/lessons', systemInput, adminCookie)).code, 409);
 
   // Author can edit custom lesson and load edit details
+  const teacherList = await send('GET', '/api/lessons?manage=1', null, teacherCookie);
+  assert.deepEqual(teacherList.body.lessons.filter(item => item.editable).map(item => item.id), [custom.id]);
+  assert.equal(teacherList.body.lessons.find(item => item.id === sameSchoolLesson.id).editable, false);
+  for (const lesson of [otherTeacherLesson, sameSchoolLesson, sharedLesson, legacyLesson]) {
+    const path = `/api/lessons?id=${lesson.id}&edit=1`;
+    assert.equal(adminList.body.lessons.find(item => item.id === lesson.id).editable, true);
+    assert.equal((await send('GET', path, null, adminCookie)).code, 200);
+    assert.equal((await send('GET', path, null, teacherCookie)).code, 403);
+    assert.equal((await send('PUT', '/api/lessons', { ...input, id: lesson.id }, teacherCookie)).code, 403);
+  }
+  const adminSave = await send('PUT', '/api/lessons', {
+    ...input, id: otherTeacherLesson.id, title: 'Admin đã chỉnh câu hỏi'
+  }, adminCookie);
+  assert.equal(adminSave.code, 200);
+  assert.equal(store.get(otherTeacherLesson.id).authorUsername, otherTeacherLesson.authorUsername);
+  assert.equal(store.get(otherTeacherLesson.id).schoolId, otherTeacherLesson.schoolId);
+
   const detail = await send('GET', `/api/lessons?id=${custom.id}&edit=1`, null, teacherCookie);
   assert.equal(detail.code, 200);
   assert.equal(detail.body.questions[0].correctIndex, 0);
@@ -300,16 +403,17 @@ test('custom lessons enforce school scoping on creation, listing, management, an
 
   const version = '123e4567-e89b-42d3-a456-426614174023';
   const stored = new Map();
+  let additionalSchoolIds = ['school-c'];
   const globalLesson = normalizeNewLessons([{ ...input, title: 'Bài dùng chung' }])[0];
   stored.set(globalLesson.id, globalLesson);
 
   const sql = async (parts, ...values) => {
     const query = parts.join('?');
     if (query.includes('FROM teacher_accounts')) {
-      return [{ active: true, session_version: version, school_id: 'school-a', classes: ['4A1'], display_name: 'Cô A' }];
+      return [{ active: true, session_version: version, school_id: 'school-a', additional_school_ids: additionalSchoolIds, classes: ['4A1'], display_name: 'Cô A' }];
     }
     if (query.includes('SELECT id FROM quiz_schools')) {
-      return ['school-a', 'school-b'].includes(values[0]) ? [{ id: values[0] }] : [];
+      return ['school-a', 'school-b', 'school-c'].includes(values[0]) ? [{ id: values[0] }] : [];
     }
     if (query.includes('INSERT INTO quiz_lessons')) {
       const items = JSON.parse(values[0]);
@@ -325,6 +429,10 @@ test('custom lessons enforce school scoping on creation, listing, management, an
         subjectBadge: item.subjectBadge, timeLimitSeconds: item.timeLimitSeconds,
         questionCount: item.questions.length
       }));
+    }
+    if (query.includes('UPDATE quiz_lessons SET document')) {
+      stored.set(values[1], JSON.parse(values[0]));
+      return [{ id: values[1] }];
     }
     if (query.includes('SELECT document AS lesson FROM quiz_lessons')) {
       const found = stored.get(values[0]);
@@ -349,6 +457,38 @@ test('custom lessons enforce school scoping on creation, listing, management, an
   assert.equal(createdTeacher.code, 201);
   assert.equal(stored.get(createdTeacher.body.ids[0]).schoolId, 'school-a');
 
+  const extraSchoolLesson = await sendLessons('POST', '/api/lessons', {
+    schoolId: 'school-c', lessons: [{ ...input, title: 'Bài riêng trường C' }]
+  }, teacherHeaders);
+  assert.equal(extraSchoolLesson.code, 201);
+  const extraSchoolLessonId = extraSchoolLesson.body.ids[0];
+  assert.equal(stored.get(extraSchoolLessonId).schoolId, 'school-c');
+  assert.equal((await sendLessons('POST', '/api/lessons', {
+    schoolId: null, lessons: [{ ...input, title: 'Bài dùng chung trái quyền' }]
+  }, teacherHeaders)).code, 400);
+  const globalAdmin = await sendLessons('POST', '/api/lessons', {
+    schoolId: null, lessons: [{ ...input, title: 'Bài chung do admin đăng' }]
+  }, adminHeaders);
+  assert.equal(globalAdmin.code, 201);
+  assert.equal(stored.get(globalAdmin.body.ids[0]).schoolId, undefined);
+  stored.delete(globalAdmin.body.ids[0]);
+
+  const alternateSchoolEdit = await sendLessons('GET', `/api/lessons?id=${extraSchoolLessonId}&edit=1`, null, teacherHeaders);
+  assert.equal(alternateSchoolEdit.code, 200);
+  const saveToAssignedSchool = await sendLessons('PUT', '/api/lessons', {
+    ...input, id: extraSchoolLessonId, title: 'Bài trường C đã sửa'
+  }, teacherHeaders);
+  assert.equal(saveToAssignedSchool.code, 200);
+  assert.equal(stored.get(extraSchoolLessonId).schoolId, 'school-c');
+  assert.equal((await sendLessons('PUT', '/api/lessons', {
+    ...input, id: extraSchoolLessonId, schoolId: 'school-a'
+  }, teacherHeaders)).code, 403);
+
+  const publicC = await sendLessons('GET', '/api/lessons?schoolId=school-c');
+  assert.ok(publicC.body.lessons.some(item => item.id === extraSchoolLessonId));
+  const manageMain = await sendLessons('GET', '/api/lessons?manage=1&schoolId=school-a', null, teacherHeaders);
+  assert.ok(!manageMain.body.lessons.some(item => item.id === extraSchoolLessonId));
+
   // Admin can scope a lesson strictly to school-b
   const createdAdmin = await sendLessons('POST', '/api/lessons', {
     schoolId: 'school-b',
@@ -368,6 +508,12 @@ test('custom lessons enforce school scoping on creation, listing, management, an
   // Teacher manage listing excludes private lessons belonging to another school
   const manageA = await sendLessons('GET', '/api/lessons?manage=1', null, teacherHeaders);
   assert.equal(manageA.body.lessons.some(item => item.id === createdAdmin.body.ids[0]), false);
+  assert.equal(manageA.body.lessons.find(item => item.id === extraSchoolLessonId).editable, true);
+  additionalSchoolIds = [];
+  assert.equal((await sendLessons('GET', `/api/lessons?id=${extraSchoolLessonId}&edit=1`, null, teacherHeaders)).code, 403);
+  assert.equal((await sendLessons('POST', '/api/lessons', {
+    schoolId: 'school-c', lessons: [input]
+  }, teacherHeaders)).code, 403);
 
   // Submission handler blocks submitting a school-a lesson under school-b
   const submitHandler = createSubmitHandler(() => sql, async () => {});
@@ -378,4 +524,135 @@ test('custom lessons enforce school scoping on creation, listing, management, an
   }, badSubmit);
   assert.equal(badSubmit.code, 403);
   assert.equal(badSubmit.body.error, 'SCHOOL_NOT_ALLOWED_FOR_LESSON');
+});
+
+test('multi-school teachers can publish lessons to multiple assigned schools and reuse titles across different schools', async t => {
+  const settings = ['SESSION_SECRET', 'ADMIN_PASSWORD'];
+  const previous = settings.map(name => process.env[name]);
+  t.after(() => {
+    settings.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    });
+  });
+  process.env.SESSION_SECRET = 'multi-school-lesson-secret';
+  process.env.ADMIN_PASSWORD = 'multi-school-lesson-admin';
+
+  const version = '123e4567-e89b-42d3-a456-426614174023';
+  const stored = new Map();
+  const sql = async (parts, ...values) => {
+    const query = parts.join('?');
+    if (query.includes('FROM teacher_accounts')) {
+      return [{ active: true, session_version: version, school_id: 'school-a', additional_school_ids: ['school-b'], classes: ['4A1'], display_name: 'Cô Multi' }];
+    }
+    if (query.includes('SELECT id FROM quiz_schools')) {
+      return ['school-a', 'school-b', 'school-c'].filter(id => values.flat().includes(id)).map(id => ({ id }));
+    }
+    if (query.includes('FROM quiz_lessons') && query.includes('WHERE id = ANY')) {
+      const requested = values[0];
+      const grades = values[1];
+      const titles = values[2];
+      return [...stored.values()]
+        .filter(item => requested.includes(item.id) || (grades.includes(String(item.grade)) && titles.includes(item.lessonTitle.trim().toLowerCase())))
+        .map(item => ({ id: item.id, grade: item.grade, lessonTitle: item.lessonTitle, schoolId: item.schoolId ?? null, schoolIds: item.schoolIds ?? null }));
+    }
+    if (query.includes('INSERT INTO quiz_lessons')) {
+      const items = JSON.parse(values[0]);
+      const author = values[1];
+      for (const item of items) {
+        if (stored.has(item.id)) {
+          const dup = new Error('duplicate key');
+          dup.code = '23505';
+          throw dup;
+        }
+      }
+      for (const item of items) stored.set(item.id, author ? { ...item, authorUsername: author } : item);
+      return items.map(({ id }) => ({ id }));
+    }
+    if (query.includes('ORDER BY position')) {
+      return [...stored.values()].map(item => ({
+        id: item.id, grade: item.grade, lessonTitle: item.lessonTitle,
+        authorName: item.authorName ?? null, authorUsername: item.authorUsername ?? null,
+        schoolId: item.schoolId ?? null, schoolIds: item.schoolIds ?? null,
+        hidden: Boolean(item.hidden), subjectBadge: item.subjectBadge,
+        timeLimitSeconds: item.timeLimitSeconds, questionCount: item.questions.length
+      }));
+    }
+    if (query.includes('UPDATE quiz_lessons SET document')) {
+      stored.set(values[1], JSON.parse(values[0]));
+      return [{ id: values[1] }];
+    }
+    if (query.includes('SELECT document AS lesson FROM quiz_lessons')) {
+      const found = stored.get(values[0]);
+      return found ? [{ lesson: found }] : [];
+    }
+    assert.fail('Unexpected query: ' + query);
+  };
+
+  const lessonsHandler = createLessonsHandler(() => sql);
+  const teacherHeaders = { cookie: 'teacher_session=' + teacherSessionToken('gv.multi', version) };
+  const adminHeaders = { cookie: 'teacher_session=' + teacherSessionToken('admin') };
+  const send = async (method, url, body, headers = {}) => {
+    const res = response();
+    await lessonsHandler({ method, url, body, headers }, res);
+    return res;
+  };
+
+  assert.equal((await send('POST', '/api/lessons', { schoolIds: ['school-a', 'school-x'], lessons: [input] }, teacherHeaders)).code, 403);
+  assert.equal((await send('POST', '/api/lessons', { schoolIds: [], lessons: [input] }, teacherHeaders)).code, 400);
+
+  const sharedAB = await send('POST', '/api/lessons', {
+    schoolIds: ['school-a', 'school-b'],
+    lessons: [{ ...input, title: 'Bài chung 2 trường' }]
+  }, teacherHeaders);
+  assert.equal(sharedAB.code, 201);
+  const abId = sharedAB.body.ids[0];
+  assert.deepEqual(stored.get(abId).schoolIds, ['school-a', 'school-b']);
+  assert.equal(stored.get(abId).schoolId, undefined);
+
+  assert.ok((await send('GET', '/api/lessons?schoolId=school-a')).body.lessons.some(l => l.id === abId));
+  assert.ok((await send('GET', '/api/lessons?schoolId=school-b')).body.lessons.some(l => l.id === abId));
+  assert.ok(!(await send('GET', '/api/lessons?schoolId=school-c')).body.lessons.some(l => l.id === abId));
+  assert.equal((await send('GET', '/api/lessons?manage=1&schoolId=ALL', null, teacherHeaders)).body.lessons.length, 1);
+
+  // Teacher cannot drop an already attached school on PUT, but can expand a single-school lesson
+  assert.equal((await send('PUT', '/api/lessons', { ...input, id: abId, schoolIds: ['school-a'] }, teacherHeaders)).code, 403);
+
+  const singleA = await send('POST', '/api/lessons', { schoolId: 'school-a', lessons: [{ ...input, title: 'Bài mở rộng được' }] }, teacherHeaders);
+  assert.equal(singleA.code, 201);
+  const singleAId = singleA.body.ids[0];
+  const expanded = await send('PUT', '/api/lessons', { ...input, id: singleAId, title: 'Bài mở rộng được', schoolIds: ['school-a', 'school-b'] }, teacherHeaders);
+  assert.equal(expanded.code, 200);
+  assert.deepEqual(stored.get(singleAId).schoolIds, ['school-a', 'school-b']);
+
+  // Duplicate title in another school succeeds with disambiguated ID, while same school rejects as 409
+  const lessonC = await send('POST', '/api/lessons', {
+    schoolId: 'school-c',
+    lessons: [{ ...input, title: 'Kiểm tra giữa kì' }]
+  }, adminHeaders);
+  assert.equal(lessonC.code, 201);
+
+  const lessonAToo = await send('POST', '/api/lessons', {
+    schoolId: 'school-a',
+    lessons: [{ ...input, title: 'Kiểm tra giữa kì' }]
+  }, teacherHeaders);
+  assert.equal(lessonAToo.code, 201);
+  assert.notEqual(lessonAToo.body.ids[0], lessonC.body.ids[0]);
+  assert.equal(stored.get(lessonAToo.body.ids[0]).schoolId, 'school-a');
+
+  const duplicateSameSchool = await send('POST', '/api/lessons', {
+    schoolId: 'school-a',
+    lessons: [{ ...input, title: 'Kiểm tra giữa kì' }]
+  }, teacherHeaders);
+  assert.equal(duplicateSameSchool.code, 409);
+
+  // Submit rejects school-c on sharedAB lesson
+  const submitHandler = createSubmitHandler(() => sql, async () => {});
+  const blockedSubmit = response();
+  await submitHandler({
+    method: 'POST',
+    body: { id: version, lessonId: abId, schoolId: 'school-c', name: 'An', className: '4A1', answers: [0] }
+  }, blockedSubmit);
+  assert.equal(blockedSubmit.code, 403);
+  assert.equal(blockedSubmit.body.error, 'SCHOOL_NOT_ALLOWED_FOR_LESSON');
 });

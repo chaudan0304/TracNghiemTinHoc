@@ -70,7 +70,7 @@ test('teacher cannot read, edit or administer another school with the same class
   let dataQueries = 0;
   const sql = async parts => {
     if (parts.join('?').includes('FROM teacher_accounts')) return [{
-      active: true, session_version: version, school_id: 'school-a', classes: ['4A1'], can_edit_students: true
+      active: true, session_version: version, school_id: 'school-a', additional_school_ids: ['school-b'], classes: ['4A1'], can_edit_students: true
     }];
     dataQueries++;
     return [];
@@ -91,28 +91,71 @@ test('teacher cannot read, edit or administer another school with the same class
   assert.equal(dataQueries, 0);
 });
 
+test('a teacher sees and edits results only for assigned classes in the selected teaching school', async () => {
+  let scopedReads = 0;
+  const sql = async (parts, ...values) => {
+    const query = parts.join('?');
+    if (query.includes('FROM teacher_accounts')) return [{
+      active: true, session_version: version, school_id: 'school-a', classes: ['4A1'], can_edit_students: true,
+      additional_school_ids: ['school-b', 'school-c'], additional_school_classes: { 'school-b': ['5A2'] }
+    }];
+    if (query.includes('FROM quiz_attempts')) {
+      scopedReads++;
+      assert.ok(values.includes('school-b'));
+      assert.ok(values.includes('["5A2"]'));
+    }
+    return [];
+  };
+  const handler = createTeacherHandler(() => sql, async () => {});
+  const headers = { cookie: 'teacher_session=' + teacherSessionToken('gv.an', version) };
+  const send = async (method, url, body) => {
+    const res = response();
+    await handler({ method, url, body, headers }, res);
+    return res.code;
+  };
+  assert.equal(await send('GET', '/api/teacher?lessonId=lop-4-bai-6&className=5A2&schoolId=school-b'), 200);
+  assert.equal(await send('GET', '/api/teacher?lessonId=lop-4-bai-6&className=4A1&schoolId=school-b'), 403);
+  assert.equal(await send('GET', '/api/teacher?lessonId=lop-4-bai-6&className=5A2&schoolId=school-c'), 403);
+  assert.equal(await send('POST', '/api/teacher', { action: 'edit-student', schoolId: 'school-b',
+    sourceName: 'An', targetName: 'An moi', className: '5A2', targetClass: '4A1' }), 403);
+  assert.equal(scopedReads, 1);
+});
+
 test('account updates store the selected school and keep passwords when left unchanged', async () => {
   let update;
   const sql = async (parts, ...values) => {
     const query = parts.join('?');
-    if (query.includes('SELECT id FROM quiz_schools')) return values[0] === 'school-b' ? [{ id: 'school-b' }] : [];
+    if (query.includes('SELECT id FROM quiz_schools WHERE id = ?')) return values[0] === 'school-b' ? [{ id: 'school-b' }] : [];
+    if (query.includes('SELECT id FROM quiz_schools WHERE id = ANY')) return values[0].filter(id => id !== 'unknown').map(id => ({ id }));
     if (query.includes('UPDATE teacher_accounts')) { update = { query, values }; return [{ username: 'gv.an' }]; }
     return [];
   };
-  const body = { action: 'update-account', username: 'gv.an', subject: 'Tin học', schoolId: 'school-b',
+  const body = { action: 'update-account', username: 'gv.an', subject: 'Tin học', schoolId: 'school-b', additionalSchoolIds: ['school-c', 'school-c'],
+    additionalSchoolClasses: { 'school-c': ['5a1', '5A1'] },
     classes: ['3a1'], active: true, canEditStudents: false, displayName: 'Giáo viên A' };
   const saved = response();
   await handleTeacherAccounts({ method: 'POST', body }, saved, sql);
   assert.equal(saved.code, 200);
   assert.match(update.query, /school_id = COALESCE/);
   assert.ok(update.values.includes('school-b'));
+  assert.match(update.query, /additional_school_ids = array_remove/);
+  assert.ok(update.values.some(value => Array.isArray(value) && value.join() === 'school-c'));
   assert.ok(update.values.includes('["3A1"]'));
+  assert.ok(update.values.includes('{"school-c":["5A1"]}'));
   assert.match(update.query, /password_hash = COALESCE/);
   update = null;
   const unknown = response();
   await handleTeacherAccounts({ method: 'POST', body: { ...body, schoolId: 'unknown' } }, unknown, sql);
   assert.equal(unknown.code, 400);
   assert.equal(update, null);
+  const invalidAdditional = response();
+  await handleTeacherAccounts({ method: 'POST', body: { ...body, additionalSchoolIds: ['unknown'] } }, invalidAdditional, sql);
+  assert.equal(invalidAdditional.code, 400);
+  assert.equal(update, null);
+  const removed = response();
+  await handleTeacherAccounts({ method: 'POST', body: { ...body, additionalSchoolIds: [], additionalSchoolClasses: {} } }, removed, sql);
+  assert.equal(removed.code, 200);
+  assert.ok(update.values.some(value => Array.isArray(value) && value.length === 0));
 });
 
 test('student list returns active schools while school edits preserve stable identifiers', async () => {
@@ -188,4 +231,93 @@ test('schema ensureOnce helpers cache successful initialization per client and r
   const firstRun = tableCalls;
   await ensureTableOnce(tableSql);
   assert.equal(tableCalls, firstRun);
+});
+
+test('multi-school teacher reads ALL assigned schools at once while isolating classes and rejecting ALL mutations', async () => {
+  const queries = [];
+  const sql = async (parts, ...values) => {
+    const query = parts.join('?');
+    if (query.includes('FROM teacher_accounts')) {
+      return [{
+        active: true,
+        session_version: version,
+        school_id: 'school-a',
+        classes: ['4A1'],
+        can_edit_students: true,
+        additional_school_ids: ['school-b', 'school-c'],
+        additional_school_classes: { 'school-b': ['5A2'] }
+      }];
+    }
+    if (query.includes('FROM quiz_lessons') && query.includes('WHERE')) {
+      return [{ lesson: seedLesson('lop-4-bai-6') }];
+    }
+    if (query.includes('FROM quiz_lessons')) return seedCatalog();
+    queries.push({ query, values });
+    if (query.includes('WITH student_agg AS')) {
+      return [{
+        total: 1, good: 1, fair: 0, pass: 0, low: 0,
+        students: [{ school_id: 'school-b', student_name: 'Bình', class_name: '5A2', completed_lessons: 5, total_attempts: 5, avg_score: 9.5, max_score: 10, avg_time_seconds: 120, latest_submission: '2026-11-29T10:00:00Z' }]
+      }];
+    }
+    if (query.includes('COUNT(DISTINCT student_name)::int')) {
+      return [{ school_id: 'school-b', class_name: '5A2', student_count: 10, completed_lessons: 5, total_attempts: 15, avg_score: 8.8, max_score: 10, good_count: 10, latest_submission: '2026-11-29T10:00:00Z' }];
+    }
+    if (query.includes('SELECT DISTINCT school_id, class_name')) {
+      return [{ school_id: 'school-a', class_name: '4A1' }, { school_id: 'school-b', class_name: '5A2' }];
+    }
+    if (query.includes('SELECT id, school_id, lesson_id') && query.includes('WHERE id =')) {
+      return [{ id: version, school_id: 'school-b', lesson_id: 'lop-4-bai-6', student_name: 'Bình', class_name: '5A2', answers: [], correct_count: 10, total_questions: 20, score: 5, submitted_at: '2026-11-29T10:00:00Z' }];
+    }
+    if (query.includes('FROM quiz_student_history')) {
+      return [{ id: '1', school_id: 'school-b', actor_username: 'admin', action: 'edit-student', previous_name: 'A', previous_class: '5A2', current_name: 'B', current_class: '5A2', attempt_count: 2 }];
+    }
+    return [];
+  };
+
+  const handler = createTeacherHandler(() => sql, async () => {});
+  const teacherHeaders = { cookie: 'teacher_session=' + teacherSessionToken('gv.multi', version) };
+  const send = async (method, url, body, headers = teacherHeaders) => {
+    const res = response();
+    await handler({ method, url, body, headers }, res);
+    return res;
+  };
+
+  const years = await send('GET', '/api/teacher?type=academic-years&schoolId=ALL');
+  assert.equal(years.code, 200);
+  const yearScopeValues = queries.at(-1).values;
+  assert.deepEqual(yearScopeValues[0], ['school-a', 'school-b']);
+  assert.ok(yearScopeValues.includes(JSON.stringify({ 'school-a': ['4A1'], 'school-b': ['5A2'] })));
+
+  assert.equal((await send('GET', '/api/teacher?lessonId=lop-4-bai-6&schoolId=ALL')).code, 200);
+  assert.equal((await send('GET', '/api/teacher?lessonId=lop-4-bai-6&schoolId=ALL&className=4A1&classSchoolId=school-a')).code, 200);
+  assert.equal((await send('GET', '/api/teacher?lessonId=lop-4-bai-6&schoolId=ALL&className=4A1&classSchoolId=school-b')).code, 403);
+  assert.equal((await send('GET', '/api/teacher?lessonId=lop-4-bai-6&schoolId=ALL&classSchoolId=school-c')).code, 403);
+
+  const classesRes = await send('GET', '/api/teacher?type=classes&lessonId=lop-4-bai-6&schoolId=ALL');
+  assert.equal(classesRes.code, 200);
+  assert.deepEqual(classesRes.body.scopedClasses, [
+    { schoolId: 'school-a', className: '4A1' },
+    { schoolId: 'school-b', className: '5A2' }
+  ]);
+
+  const classRank = await send('GET', '/api/teacher?type=ranking&schoolId=ALL');
+  assert.equal(classRank.code, 200);
+  assert.ok(classRank.body.gradeTotalsBySchool['school-a']);
+  assert.ok(classRank.body.gradeTotalsBySchool['school-b']);
+  assert.equal(classRank.body.classes[0].school_id, 'school-b');
+
+  const studentRank = await send('GET', '/api/teacher?type=ranking&mode=student&offset=0&limit=50&schoolId=ALL');
+  assert.equal(studentRank.code, 200);
+  assert.equal(studentRank.body.students[0].school_id, 'school-b');
+
+  const detail = await send('GET', `/api/teacher?type=attempt-detail&attemptId=${version}&schoolId=ALL`);
+  assert.equal(detail.code, 200);
+  assert.equal(detail.body.attempt.schoolId, 'school-b');
+
+  assert.equal((await send('POST', '/api/teacher', { action: 'edit-student', schoolId: 'ALL', sourceName: 'An', targetName: 'An2', className: '4A1', targetClass: '4A1' })).code, 400);
+  assert.equal((await send('DELETE', '/api/teacher', { id: version, schoolId: 'ALL' }, admin)).code, 400);
+
+  const adminHistory = await send('GET', '/api/teacher?type=student-history&schoolId=ALL', null, admin);
+  assert.equal(adminHistory.code, 200);
+  assert.equal(adminHistory.body.entries[0].school_id, 'school-b');
 });

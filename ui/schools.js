@@ -7,6 +7,7 @@ export function initializeSchools(api, onSelectionChange) {
   const save = document.getElementById('school-save');
   const cancel = document.getElementById('school-cancel');
   let schools = [];
+  let resultSchools = [];
   let identity;
   let editingId = null;
   let busy = false;
@@ -20,14 +21,34 @@ export function initializeSchools(api, onSelectionChange) {
 
   async function load(teacher = identity) {
     identity = teacher;
-    const selected = select.value || teacher.schoolId || 'quynh-loc';
+    const previous = select.value;
     const data = await api('/api/teacher?type=schools');
     schools = data.schools;
     select.replaceChildren();
-    for (const school of schools) select.add(new Option(school.name + (school.active ? '' : ' (đã ẩn)'), school.id));
-    select.value = selected;
-    if (!select.value && schools.length) select.value = schools[0].id;
-    select.disabled = teacher.role !== 'admin';
+    resultSchools = teacher.role === 'admin' ? schools
+      : schools.filter(school => school.id === teacher.schoolId || Array.isArray(teacher.classesBySchool?.[school.id]));
+    const canViewAll = resultSchools.length >= 2;
+    if (canViewAll) {
+      const allLabel = teacher.role === 'admin'
+        ? `Tất cả các trường (${resultSchools.length} trường)`
+        : `Tất cả trường phụ trách (${resultSchools.length} trường)`;
+      select.add(new Option(allLabel, 'ALL'));
+    }
+    for (const school of resultSchools) select.add(new Option(school.name + (school.active ? '' : ' (đã ẩn)'), school.id));
+
+    let nextValue = previous;
+    if (!nextValue) {
+      if (teacher.role !== 'admin') {
+        nextValue = canViewAll ? 'ALL' : teacher.schoolId;
+      } else {
+        nextValue = 'quynh-loc';
+      }
+    }
+    select.value = nextValue;
+    if (!select.value) {
+      select.value = canViewAll ? 'ALL' : (resultSchools[0]?.id || '');
+    }
+    select.disabled = teacher.role !== 'admin' && resultSchools.length < 2;
     list.replaceChildren();
     if (teacher.role !== 'admin') return;
     for (const school of schools) {
@@ -78,7 +99,17 @@ export function initializeSchools(api, onSelectionChange) {
   return {
     load,
     get id() { return select.value; },
-    get name() { return schools.find(s => s.id === select.value)?.name || ''; },
+    get isAll() { return select.value === 'ALL'; },
+    get name() {
+      if (select.value === 'ALL') {
+        return identity?.role === 'admin' ? 'Tất cả các trường' : 'Tất cả trường phụ trách';
+      }
+      return schools.find(s => s.id === select.value)?.name || '';
+    },
+    label(schoolId) {
+      return schools.find(s => s.id === schoolId)?.name || schoolId || '';
+    },
+    get allowedIds() { return resultSchools.map(s => s.id); },
     get list() { return schools; }
   };
 }

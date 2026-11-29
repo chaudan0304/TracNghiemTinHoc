@@ -2,6 +2,8 @@ source/
 lessons/
 scripts/seed-lessons.mjs
 scripts/grade5-revised-data.mjs
+scripts/grade5-foundation-data.mjs
+scripts/publish-grade5-foundation.mjs
 scripts/publish-grade5-revisions.mjs
 scripts/lock-attempt-scores.mjs
 scripts/record-student-history.mjs

@@ -11,11 +11,78 @@ export function initializeTeacherAccounts(api) {
   const subject = form.elements.namedItem('subject');
   const classes = form.elements.namedItem('classes');
   const school = form.elements.namedItem('schoolId');
+  const publicationSchools = byId('account-publication-schools');
+  const publicationSummary = byId('account-publication-summary');
+  const publicationSelectAll = byId('account-publication-select-all');
+  const publicationClear = byId('account-publication-clear');
   let schools = [];
+  let selectedSchools = new Set();
+  let classesBySchool = new Map();
+
+  const parseClasses = value => value.split(',').map(item => item.trim()).filter(Boolean);
   const studentPermission = form.elements.namedItem('studentPermission');
   const active = form.elements.namedItem('active');
   const cancel = byId('account-cancel');
   let editing = false;
+
+  function updatePublicationSummary() {
+    const extraCount = [...selectedSchools].filter(id => id !== school.value && schools.some(item => item.id === id)).length;
+    const totalSchools = 1 + extraCount;
+    const totalAvailableExtra = schools.filter(item => item.id !== school.value).length;
+    if (publicationSummary) {
+      publicationSummary.textContent = extraCount > 0
+        ? `Đang quản lý ${totalSchools} trường (1 trường chính + ${extraCount} trường bổ sung)`
+        : 'Đang chọn 1 trường chính';
+    }
+    if (publicationSelectAll) publicationSelectAll.disabled = totalAvailableExtra === 0 || extraCount >= totalAvailableExtra;
+    if (publicationClear) publicationClear.disabled = extraCount === 0;
+  }
+
+  function renderPublicationSchools() {
+    publicationSchools.replaceChildren();
+    for (const item of schools) {
+      if (item.id === school.value) continue;
+      const row = document.createElement('div');
+      row.className = 'school-assignment';
+      const label = document.createElement('label');
+      const choice = document.createElement('input');
+      choice.type = 'checkbox';
+      choice.value = item.id;
+      choice.checked = selectedSchools.has(item.id);
+      const assignedClasses = document.createElement('input');
+      assignedClasses.type = 'text';
+      assignedClasses.maxLength = 2500;
+      assignedClasses.placeholder = 'Lớp, vd 3A1, 4A2 (trống = chỉ đăng bài)';
+      assignedClasses.setAttribute('aria-label', 'Lớp phụ trách tại ' + item.name);
+      assignedClasses.value = classesBySchool.get(item.id) || '';
+      assignedClasses.hidden = !choice.checked;
+      assignedClasses.addEventListener('input', () => classesBySchool.set(item.id, assignedClasses.value));
+      choice.addEventListener('change', () => {
+        if (choice.checked) selectedSchools.add(item.id);
+        else selectedSchools.delete(item.id);
+        assignedClasses.hidden = !choice.checked;
+        updatePublicationSummary();
+      });
+      const text = document.createElement('span');
+      text.textContent = item.name + (item.active ? '' : ' (đã ẩn)');
+      label.append(choice, text);
+      row.append(label, assignedClasses);
+      publicationSchools.append(row);
+    }
+    updatePublicationSummary();
+  }
+
+  publicationSelectAll?.addEventListener('click', () => {
+    for (const item of schools) {
+      if (item.id !== school.value) selectedSchools.add(item.id);
+    }
+    renderPublicationSchools();
+  });
+
+  publicationClear?.addEventListener('click', () => {
+    selectedSchools.clear();
+    renderPublicationSchools();
+  });
 
   function populate(account) {
     editing = Boolean(account);
@@ -25,7 +92,13 @@ export function initializeTeacherAccounts(api) {
     username.readOnly = editing;
     subject.value = account?.subject || '';
     school.value = account?.schoolId || 'quynh-loc';
+    selectedSchools = new Set(account?.additionalSchoolIds || []);
     classes.value = account ? account.classes.join(', ') : '';
+    classesBySchool = new Map();
+    const additionalClasses = account?.additionalSchoolClasses || {};
+    for (const id of Object.keys(additionalClasses)) classesBySchool.set(id, additionalClasses[id].join(', '));
+    classesBySchool.set(school.value, classes.value);
+    renderPublicationSchools();
     studentPermission.value = account?.canEditStudents ? 'edit' : 'view';
     active.value = account?.active === false ? 'false' : 'true';
     password.required = !editing;
@@ -45,6 +118,8 @@ export function initializeTeacherAccounts(api) {
       school.replaceChildren();
       for (const item of schools) school.add(new Option(item.name, item.id));
       school.value = selectedSchool || 'quynh-loc';
+      if (!school.value && schools.length) school.value = schools[0].id;
+      renderPublicationSchools();
       const data = await api('/api/teacher?type=accounts');
       for (const account of data.accounts) {
         const row = document.createElement('tr');
@@ -67,17 +142,65 @@ export function initializeTeacherAccounts(api) {
           identity.append(login);
         }
         cell('Môn dạy', account.subject);
-        const assignedClasses = cell('Lớp phụ trách');
-        const tags = document.createElement('div');
-        tags.className = 'account-class-tags';
-        for (const className of account.classes) {
-          const tag = document.createElement('span');
-          tag.className = 'account-class-tag';
-          tag.textContent = className;
-          tags.append(tag);
+
+        const schoolName = id => schools.find(item => item.id === id)?.name || id;
+        const schoolEntries = [{ id: account.schoolId, name: schoolName(account.schoolId), classes: account.classes || [], primary: true }];
+        for (const id of account.additionalSchoolIds || []) {
+          if (id === account.schoolId) continue;
+          schoolEntries.push({ id, name: schoolName(id), classes: account.additionalSchoolClasses?.[id] || [], primary: false });
         }
-        assignedClasses.append(account.classes.length ? tags : document.createTextNode('Chưa giao lớp'));
-        cell('Trường học', schools.find(item => item.id === account.schoolId)?.name || 'Trường Tiểu học Quỳnh Lộc');
+
+        const assignedClasses = cell('Lớp phụ trách');
+        const entriesWithClasses = schoolEntries.filter(entry => entry.classes.length > 0);
+        if (!entriesWithClasses.length) {
+          assignedClasses.textContent = 'Chưa giao lớp';
+        } else if (schoolEntries.length === 1) {
+          const tags = document.createElement('div');
+          tags.className = 'account-class-tags';
+          for (const className of entriesWithClasses[0].classes) {
+            const tag = document.createElement('span');
+            tag.className = 'account-class-tag';
+            tag.textContent = className;
+            tags.append(tag);
+          }
+          assignedClasses.append(tags);
+        } else {
+          for (const entry of entriesWithClasses) {
+            const group = document.createElement('div');
+            group.className = 'account-class-group';
+            const heading = document.createElement('div');
+            heading.className = 'account-class-school';
+            heading.textContent = entry.name;
+            const tags = document.createElement('div');
+            tags.className = 'account-class-tags';
+            for (const className of entry.classes) {
+              const tag = document.createElement('span');
+              tag.className = 'account-class-tag';
+              tag.textContent = className;
+              tags.append(tag);
+            }
+            group.append(heading, tags);
+            assignedClasses.append(group);
+          }
+        }
+
+        const schoolCell = cell('Trường học');
+        if (schoolEntries.length > 1) {
+          const countBadge = document.createElement('span');
+          countBadge.className = 'account-school-count';
+          countBadge.textContent = `Quản lý ${schoolEntries.length} trường`;
+          schoolCell.append(countBadge);
+        }
+        for (const entry of schoolEntries) {
+          const item = document.createElement('div');
+          item.className = 'account-school-item';
+          if (entry.primary) {
+            item.textContent = schoolEntries.length > 1 ? `${entry.name} (Chính)` : entry.name;
+          } else {
+            item.textContent = entry.classes.length ? `${entry.name} (${entry.classes.length} lớp)` : `${entry.name} · Chỉ đăng bài`;
+          }
+          schoolCell.append(item);
+        }
         cell('Quyền', account.canEditStudents ? 'Chỉnh sửa' : 'Chỉ xem');
         const state = document.createElement('span');
         state.className = `account-state${account.active ? '' : ' is-inactive'}`;
@@ -102,13 +225,22 @@ export function initializeTeacherAccounts(api) {
     }
   }
 
+  classes.addEventListener('input', () => classesBySchool.set(school.value, classes.value));
+  school.addEventListener('change', () => {
+    classes.value = classesBySchool.get(school.value) || '';
+    renderPublicationSchools();
+  });
   cancel.addEventListener('click', () => populate());
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (fields.disabled) return;
+    const additionalSchoolIds = [...selectedSchools].filter(id => id !== school.value);
+    const additionalSchoolClasses = {};
+    for (const id of additionalSchoolIds) additionalSchoolClasses[id] = parseClasses(classesBySchool.get(id) || '');
     const input = {
       action: editing ? 'update-account' : 'create-account', username: username.value, displayName: displayName.value,
-      subject: subject.value, schoolId: school.value, classes: classes.value.split(',').map(value => value.trim()).filter(Boolean),
+      subject: subject.value, schoolId: school.value, additionalSchoolIds, additionalSchoolClasses,
+      classes: parseClasses(classes.value),
       active: active.value === 'true', canEditStudents: studentPermission.value === 'edit'
     };
     if (password.value || !editing) input.password = password.value;

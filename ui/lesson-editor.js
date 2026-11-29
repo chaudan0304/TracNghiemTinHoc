@@ -98,6 +98,8 @@ export function initializeLessonEditor(actions) {
   const draftRestore = byId('lesson-draft-restore');
   const draftDiscard = byId('lesson-draft-discard');
   const scopeSelect = byId('lesson-scope-school');
+  const scopeMulti = byId('lesson-scope-multi');
+  const scopeHint = byId('lesson-scope-hint');
   const managedList = byId('managed-lessons-list');
   const managedStatus = byId('managed-lessons-status');
   const managedRefresh = byId('managed-lessons-refresh');
@@ -109,6 +111,35 @@ export function initializeLessonEditor(actions) {
   let draftTimer = null;
   let allowAutoReload = false;
 
+  function lessonSchoolsOf(lesson) {
+    if (!lesson) return [];
+    if (Array.isArray(lesson.schoolIds) && lesson.schoolIds.length) return [...lesson.schoolIds];
+    return lesson.schoolId ? [lesson.schoolId] : [];
+  }
+
+  function schoolNameOf(id, scope) {
+    const school = scope?.schools?.find(item => item.id === id);
+    return school ? school.name + (school.active ? '' : ' (đã ẩn)') : id;
+  }
+
+  function selectedScopeState() {
+    if (!scopeSelect) return { isGlobal: true, schoolIds: [] };
+    const val = scopeSelect.value;
+    if (val === '') return { isGlobal: true, schoolIds: [] };
+    const scope = actions.getScope ? actions.getScope() : null;
+    if (val === 'ALL_ALLOWED') {
+      const allowed = scope?.publicationSchoolIds || (scope?.schoolId ? [scope.schoolId] : []);
+      return { isGlobal: false, schoolIds: [...allowed] };
+    }
+    if (val === 'CUSTOM') {
+      const picked = scopeMulti
+        ? [...scopeMulti.querySelectorAll('input[type="checkbox"]:checked')].map(box => box.value)
+        : [];
+      return { isGlobal: false, schoolIds: picked };
+    }
+    return { isGlobal: false, schoolIds: [val] };
+  }
+
   function setStatus(message, kind = '') {
     status.textContent = message;
     status.dataset.kind = kind;
@@ -116,18 +147,23 @@ export function initializeLessonEditor(actions) {
 
   function readManualSnapshot() {
     const value = name => manual.elements.namedItem(name).value;
+    const scopeState = selectedScopeState();
     return {
       editingId: editingLesson?.id || null,
       editingMeta: editingLesson ? {
         id: editingLesson.id,
         lessonTitle: editingLesson.lessonTitle,
         authorName: editingLesson.authorName ?? null,
-        hidden: Boolean(editingLesson.hidden)
+        hidden: Boolean(editingLesson.hidden),
+        systemLesson: Boolean(editingLesson.systemLesson),
+        schoolId: editingLesson.schoolId ?? null,
+        schoolIds: lessonSchoolsOf(editingLesson)
       } : null,
       grade: Number(value('grade')),
       title: value('title'),
       minutes: Number(value('minutes')),
-      schoolId: scopeSelect?.value || '',
+      schoolId: scopeState.schoolIds.length === 1 ? scopeState.schoolIds[0] : '',
+      schoolIds: scopeState.schoolIds,
       questions: [...questions.children].map(readQuestionCard)
     };
   }
@@ -287,26 +323,138 @@ export function initializeLessonEditor(actions) {
     if (focus) card.querySelector('input').focus();
   }
 
-  function syncScopeOptions(preferredSchoolId = null) {
-    if (!scopeSelect) return;
+  function updateScopeView(available, lockedIds) {
+    const isCustom = scopeSelect && scopeSelect.value === 'CUSTOM' && available.length >= 2 && !editingLesson?.systemLesson;
+    if (scopeMulti) {
+      scopeMulti.hidden = !isCustom;
+      for (const box of scopeMulti.querySelectorAll('input[type="checkbox"]')) {
+        box.disabled = Boolean(editingLesson?.systemLesson) || lockedIds.includes(box.value);
+      }
+    }
+    if (!scopeHint) return;
     const scope = actions.getScope ? actions.getScope() : null;
-    const currentVal = preferredSchoolId !== null ? (preferredSchoolId || '') : scopeSelect.value;
-    scopeSelect.replaceChildren();
-    if (!scope || scope.role !== 'admin') {
-      const schoolId = scope?.schoolId || '';
-      const schoolName = scope?.schools?.find(s => s.id === schoolId)?.name || schoolId || 'Trường đang phụ trách';
-      scopeSelect.add(new Option(`${schoolName} (riêng trường)`, schoolId));
-      scopeSelect.value = schoolId;
-      scopeSelect.disabled = true;
+    const isAdmin = scope?.role === 'admin';
+    if (editingLesson?.systemLesson) {
+      scopeHint.textContent = 'Bài học hệ thống luôn áp dụng chung cho tất cả trường.';
+      scopeHint.hidden = false;
       return;
     }
-    scopeSelect.add(new Option('Dùng chung tất cả trường', ''));
-    for (const school of scope.schools || []) {
-      scopeSelect.add(new Option(school.name + (school.active ? '' : ' (đã ẩn)'), school.id));
+    if (editingLesson && !isAdmin && lockedIds.length && available.length >= 2) {
+      scopeHint.textContent = 'Bài đã lưu giữ nguyên trường đã gắn; có thể chọn “Tất cả trường” hoặc “Chọn nhiều trường” để mở rộng thêm.';
+      scopeHint.hidden = false;
+      return;
     }
-    scopeSelect.value = currentVal;
-    if (scopeSelect.value !== currentVal) scopeSelect.value = '';
-    scopeSelect.disabled = false;
+    if (scopeSelect?.value === 'ALL_ALLOWED') {
+      scopeHint.textContent = `Bài học sẽ hiển thị cho học sinh ở cả ${available.length} trường được cấp quyền.`;
+      scopeHint.hidden = false;
+      return;
+    }
+    if (isCustom) {
+      const state = selectedScopeState();
+      scopeHint.textContent = state.schoolIds.length
+        ? `Đang chọn ${state.schoolIds.length} trường áp dụng bài học.`
+        : 'Hãy đánh dấu ít nhất một trường.';
+      scopeHint.hidden = false;
+      return;
+    }
+    scopeHint.hidden = true;
+    scopeHint.textContent = '';
+  }
+
+  function syncScopeOptions(preferredScope = null) {
+    manual.elements.namedItem('grade').disabled = Boolean(editingLesson?.systemLesson);
+    if (!scopeSelect) return;
+    const scope = actions.getScope ? actions.getScope() : null;
+    const isAdmin = scope?.role === 'admin';
+    const available = isAdmin
+      ? (scope?.schools || []).map(item => item.id)
+      : (scope?.publicationSchoolIds || (scope?.schoolId ? [scope.schoolId] : []));
+    const lockedIds = !isAdmin && editingLesson ? lessonSchoolsOf(editingLesson) : [];
+    const currentState = selectedScopeState();
+
+    let targetIds;
+    if (editingLesson?.systemLesson) {
+      targetIds = [];
+    } else if (preferredScope === '' || (Array.isArray(preferredScope) && !preferredScope.length)) {
+      if (isAdmin) {
+        targetIds = [];
+      } else if (lockedIds.length) {
+        targetIds = [...lockedIds];
+      } else if (scope?.activeSchoolId && available.includes(scope.activeSchoolId)) {
+        targetIds = [scope.activeSchoolId];
+      } else {
+        targetIds = [...available];
+      }
+    } else if (Array.isArray(preferredScope)) {
+      targetIds = preferredScope.filter(id => available.includes(id));
+    } else if (typeof preferredScope === 'string' && preferredScope) {
+      targetIds = available.includes(preferredScope) ? [preferredScope] : (isAdmin ? [] : [...available]);
+    } else if (isAdmin) {
+      targetIds = currentState.isGlobal ? [] : currentState.schoolIds.filter(id => available.includes(id));
+    } else if (currentState.schoolIds.length) {
+      targetIds = currentState.schoolIds.filter(id => available.includes(id));
+    } else if (scope?.activeSchoolId && available.includes(scope.activeSchoolId)) {
+      targetIds = [scope.activeSchoolId];
+    } else {
+      targetIds = [...available];
+    }
+    for (const id of lockedIds) {
+      if (available.includes(id) && !targetIds.includes(id)) targetIds.push(id);
+    }
+
+    scopeSelect.replaceChildren();
+    if (isAdmin) {
+      scopeSelect.add(new Option('Dùng chung tất cả trường', ''));
+      for (const id of available) scopeSelect.add(new Option(schoolNameOf(id, scope), id));
+      if (available.length >= 2) scopeSelect.add(new Option('Chọn nhiều trường cụ thể…', 'CUSTOM'));
+      if (targetIds.length === 0) scopeSelect.value = '';
+      else if (targetIds.length === 1) scopeSelect.value = targetIds[0];
+      else scopeSelect.value = 'CUSTOM';
+      scopeSelect.disabled = Boolean(editingLesson?.systemLesson);
+    } else {
+      if (available.length >= 2) {
+        scopeSelect.add(new Option(`Tất cả trường được cấp quyền (${available.length} trường)`, 'ALL_ALLOWED'));
+      }
+      for (const id of available) {
+        if (editingLesson && lockedIds.length && !(lockedIds.length === 1 && lockedIds[0] === id)) continue;
+        scopeSelect.add(new Option(schoolNameOf(id, scope), id));
+      }
+      if (available.length >= 2) {
+        scopeSelect.add(new Option('Chọn nhiều trường cụ thể…', 'CUSTOM'));
+      }
+      if (available.length >= 2 && available.every(id => targetIds.includes(id))) {
+        scopeSelect.value = 'ALL_ALLOWED';
+      } else if (targetIds.length === 1 && [...scopeSelect.options].some(opt => opt.value === targetIds[0])) {
+        scopeSelect.value = targetIds[0];
+      } else if (available.length >= 2) {
+        scopeSelect.value = 'CUSTOM';
+      } else {
+        scopeSelect.value = available[0] || '';
+      }
+      scopeSelect.disabled = available.length < 2;
+    }
+
+    if (scopeMulti) {
+      scopeMulti.replaceChildren();
+      for (const id of available) {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = id;
+        box.checked = targetIds.includes(id) || lockedIds.includes(id);
+        box.disabled = Boolean(editingLesson?.systemLesson) || lockedIds.includes(id);
+        box.addEventListener('change', () => {
+          manualDirty = true;
+          persistManualDraft();
+          updateScopeView(available, lockedIds);
+        });
+        const text = document.createElement('span');
+        text.textContent = schoolNameOf(id, scope);
+        label.append(box, text);
+        scopeMulti.append(label);
+      }
+    }
+    updateScopeView(available, lockedIds);
   }
 
   function resetManualForm(clearSavedDraft = false) {
@@ -343,6 +491,20 @@ export function initializeLessonEditor(actions) {
     persistManualDraft();
   });
   scopeSelect?.addEventListener('change', () => {
+    const scope = actions.getScope ? actions.getScope() : null;
+    const isAdmin = scope?.role === 'admin';
+    const available = isAdmin
+      ? (scope?.schools || []).map(item => item.id)
+      : (scope?.publicationSchoolIds || (scope?.schoolId ? [scope.schoolId] : []));
+    const lockedIds = !isAdmin && editingLesson ? lessonSchoolsOf(editingLesson) : [];
+    if (scopeMulti && scopeSelect.value === 'CUSTOM') {
+      const anyChecked = scopeMulti.querySelector('input[type="checkbox"]:checked');
+      if (!anyChecked && scope?.activeSchoolId) {
+        const box = scopeMulti.querySelector(`input[value="${scope.activeSchoolId}"]`);
+        if (box) box.checked = true;
+      }
+    }
+    updateScopeView(available, lockedIds);
     if (manualDirty) persistManualDraft();
   });
   draftRestore?.addEventListener('click', () => {
@@ -355,7 +517,8 @@ export function initializeLessonEditor(actions) {
     manual.elements.namedItem('title').value = draft.title || '';
     manual.elements.namedItem('grade').value = String([3, 4, 5].includes(Number(draft.grade)) ? draft.grade : 3);
     manual.elements.namedItem('minutes').value = String(Number(draft.minutes) > 0 ? draft.minutes : 15);
-    syncScopeOptions(draft.schoolId ?? '');
+    const preferred = Array.isArray(draft.schoolIds) && draft.schoolIds.length ? draft.schoolIds : (draft.schoolId ?? '');
+    syncScopeOptions(preferred);
     questions.replaceChildren();
     for (const question of draft.questions) addQuestion(false, question);
     manualSubmit.textContent = editingLesson ? 'Cập nhật bài học' : 'Lưu bài học';
@@ -389,13 +552,13 @@ export function initializeLessonEditor(actions) {
     syncScopeOptions();
     if (!actions.listManaged) return;
     managedRefresh.disabled = true;
-    managedStatus.textContent = 'Đang tải bài học tự tạo...';
+    managedStatus.textContent = 'Đang tải bài học có thể chỉnh sửa...';
     try {
       const data = await actions.listManaged();
       const editable = (data.lessons || []).filter(item => item.editable);
       managedList.replaceChildren();
       if (!editable.length) {
-        managedStatus.textContent = 'Chưa có bài học tự tạo thuộc quyền quản lý của bạn.';
+        managedStatus.textContent = 'Bạn chưa có bài học nào có thể chỉnh sửa.';
         return;
       }
       managedStatus.textContent = `Có ${editable.length} bài học có thể chỉnh sửa.`;
@@ -415,12 +578,18 @@ export function initializeLessonEditor(actions) {
           badge.textContent = 'Đã ẩn';
           titleRow.append(badge);
         }
-        if (lesson.schoolId) {
+        const lessonSchools = lessonSchoolsOf(lesson);
+        if (lessonSchools.length) {
           const scope = actions.getScope ? actions.getScope() : null;
-          const schoolLabel = scope?.schools?.find(s => s.id === lesson.schoolId)?.name || lesson.schoolId;
           const schoolBadge = document.createElement('span');
           schoolBadge.className = 'managed-lesson-badge';
-          schoolBadge.textContent = `🏫 ${schoolLabel}`;
+          if (lessonSchools.length === 1) {
+            schoolBadge.textContent = `🏫 ${schoolNameOf(lessonSchools[0], scope)}`;
+          } else {
+            const names = lessonSchools.map(id => schoolNameOf(id, scope));
+            schoolBadge.textContent = names.length <= 2 ? `🏫 ${names.join(' · ')}` : `🏫 ${names.length} trường`;
+            schoolBadge.title = names.join(', ');
+          }
           titleRow.append(schoolBadge);
         }
         const sub = document.createElement('div');
@@ -443,49 +612,52 @@ export function initializeLessonEditor(actions) {
         editBtn.className = 'btn btn-secondary';
         editBtn.textContent = 'Sửa';
         editBtn.addEventListener('click', () => startEdit(lesson.id));
+        controls.append(editBtn);
 
-        const hideBtn = document.createElement('button');
-        hideBtn.type = 'button';
-        hideBtn.className = 'btn btn-secondary';
-        hideBtn.textContent = lesson.hidden ? 'Hiện bài' : 'Ẩn bài';
-        hideBtn.addEventListener('click', async () => {
-          if (saving) return;
-          saving = true;
-          hideBtn.disabled = true;
-          try {
-            await actions.update(JSON.stringify({ action: 'toggle-hidden', id: lesson.id, hidden: !lesson.hidden }));
-            await Promise.all([refreshManaged(), actions.refresh()]);
-            setStatus(lesson.hidden ? `Đã hiển thị lại bài “${lesson.lessonTitle}”.` : `Đã ẩn bài “${lesson.lessonTitle}” khỏi trang học sinh.`);
-          } catch (error) {
-            setStatus(error.message, 'error');
-          } finally {
-            saving = false;
-            hideBtn.disabled = false;
-          }
-        });
+        if (!lesson.systemLesson) {
+          const hideBtn = document.createElement('button');
+          hideBtn.type = 'button';
+          hideBtn.className = 'btn btn-secondary';
+          hideBtn.textContent = lesson.hidden ? 'Hiện bài' : 'Ẩn bài';
+          hideBtn.addEventListener('click', async () => {
+            if (saving) return;
+            saving = true;
+            hideBtn.disabled = true;
+            try {
+              await actions.update(JSON.stringify({ action: 'toggle-hidden', id: lesson.id, hidden: !lesson.hidden }));
+              await Promise.all([refreshManaged(), actions.refresh()]);
+              setStatus(lesson.hidden ? `Đã hiển thị lại bài “${lesson.lessonTitle}”.` : `Đã ẩn bài “${lesson.lessonTitle}” khỏi trang học sinh.`);
+            } catch (error) {
+              setStatus(error.message, 'error');
+            } finally {
+              saving = false;
+              hideBtn.disabled = false;
+            }
+          });
 
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn-danger';
-        delBtn.textContent = 'Xóa';
-        delBtn.addEventListener('click', async () => {
-          if (saving || !confirm(`Thầy/cô muốn xóa bài “${lesson.lessonTitle}”? Chỉ xóa được nếu chưa có học sinh nộp bài.`)) return;
-          saving = true;
-          delBtn.disabled = true;
-          try {
-            await actions.remove(lesson.id);
-            if (editingLesson?.id === lesson.id) resetManualForm(true);
-            await Promise.all([refreshManaged(), actions.refresh()]);
-            setStatus(`Đã xóa bài “${lesson.lessonTitle}”.`);
-          } catch (error) {
-            setStatus(error.message, 'error');
-          } finally {
-            saving = false;
-            delBtn.disabled = false;
-          }
-        });
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-danger';
+          delBtn.textContent = 'Xóa';
+          delBtn.addEventListener('click', async () => {
+            if (saving || !confirm(`Thầy/cô muốn xóa bài “${lesson.lessonTitle}”? Chỉ xóa được nếu chưa có học sinh nộp bài.`)) return;
+            saving = true;
+            delBtn.disabled = true;
+            try {
+              await actions.remove(lesson.id);
+              if (editingLesson?.id === lesson.id) resetManualForm(true);
+              await Promise.all([refreshManaged(), actions.refresh()]);
+              setStatus(`Đã xóa bài “${lesson.lessonTitle}”.`);
+            } catch (error) {
+              setStatus(error.message, 'error');
+            } finally {
+              saving = false;
+              delBtn.disabled = false;
+            }
+          });
 
-        controls.append(editBtn, hideBtn, delBtn);
+          controls.append(hideBtn, delBtn);
+        }
         item.append(meta, controls);
         managedList.append(item);
       }
@@ -508,7 +680,8 @@ export function initializeLessonEditor(actions) {
       manual.elements.namedItem('title').value = detail.lessonTitle;
       manual.elements.namedItem('grade').value = String(detail.grade);
       manual.elements.namedItem('minutes').value = String(Math.max(1, Math.round(detail.timeLimitSeconds / 60)));
-      syncScopeOptions(detail.schoolId ?? '');
+      const detailSchools = lessonSchoolsOf(detail);
+      syncScopeOptions(detailSchools.length ? detailSchools : '');
       questions.replaceChildren();
       for (const question of detail.questions) addQuestion(false, question);
       manualSubmit.textContent = 'Cập nhật bài học';
@@ -532,15 +705,33 @@ export function initializeLessonEditor(actions) {
       } else {
         normalizeNewLessons(lessons);
       }
-      const schoolId = scopeSelect ? (scopeSelect.value || null) : null;
+      const scopeState = selectedScopeState();
+      const scope = actions.getScope?.();
+      if (scope?.role === 'teacher' && !scopeState.schoolIds.length) {
+        throw new Error('Hãy chọn ít nhất một trường được cấp quyền đăng bài.');
+      }
+      if (scopeState.isGlobal && scopeSelect?.value === 'CUSTOM') {
+        throw new Error('Hãy đánh dấu ít nhất một trường hoặc chọn Dùng chung tất cả trường.');
+      }
+      if (scopeSelect?.value === 'CUSTOM' && !scopeState.schoolIds.length) {
+        throw new Error('Hãy đánh dấu ít nhất một trường.');
+      }
+      const schoolScopeFields = scopeState.isGlobal
+        ? { schoolId: null, schoolIds: [] }
+        : (scopeState.schoolIds.length === 1
+          ? { schoolId: scopeState.schoolIds[0], schoolIds: scopeState.schoolIds }
+          : { schoolIds: scopeState.schoolIds });
       const payload = editingLesson && form === manual
-        ? { id: editingLesson.id, hidden: Boolean(editingLesson.hidden), schoolId, ...lessons[0] }
-        : { lessons, schoolId };
+        ? { ...lessons[0], id: editingLesson.id, hidden: Boolean(editingLesson.hidden), ...schoolScopeFields }
+        : { lessons, ...schoolScopeFields };
       const body = JSON.stringify(payload);
       if (new Blob([body]).size > LESSON_LIMITS.bytes) throw new Error('Nội dung nhập quá lớn. Hãy chia thành nhiều lượt.');
       saving = true;
       const scopeWasDisabled = scopeSelect?.disabled ?? true;
       if (scopeSelect) scopeSelect.disabled = true;
+      const multiBoxes = scopeMulti ? [...scopeMulti.querySelectorAll('input[type="checkbox"]')] : [];
+      const multiWasDisabled = multiBoxes.map(box => box.disabled);
+      multiBoxes.forEach(box => { box.disabled = true; });
       fields.forEach(element => { element.disabled = true; });
       setStatus(editingLesson && form === manual ? 'Đang cập nhật bài học...' : 'Đang lưu bài học...');
       let ids;
@@ -556,6 +747,7 @@ export function initializeLessonEditor(actions) {
       } finally {
         fields.forEach(element => { element.disabled = false; });
         if (scopeSelect && !scopeWasDisabled) scopeSelect.disabled = false;
+        multiBoxes.forEach((box, idx) => { box.disabled = multiWasDisabled[idx]; });
       }
       const wasEditing = editingLesson && form === manual;
       onSuccess();
@@ -582,11 +774,13 @@ export function initializeLessonEditor(actions) {
   manual.addEventListener('submit', event => {
     event.preventDefault();
     const value = name => manual.elements.namedItem(name).value;
+    const scopeState = selectedScopeState();
     const input = {
       grade: Number(value('grade')),
       title: value('title'),
       minutes: Number(value('minutes')),
-      schoolId: scopeSelect?.value || '',
+      schoolId: scopeState.schoolIds.length === 1 ? scopeState.schoolIds[0] : '',
+      schoolIds: scopeState.schoolIds,
       questions: [...questions.children].map(readQuestionCard)
     };
     publish([input], manual, () => resetManualForm(true));

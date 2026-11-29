@@ -30,9 +30,15 @@ Các tệp `lesson-bank.py`, `lesson_bank_20.py` và `review_bank.py` lưu ngu�
 
 Bản câu hỏi lớp 5 gồm 21 bộ, mỗi bộ 20 câu. Câu hỏi biên soạn nằm trong `lessons/grade5-revised-bank.txt`; bài luyện Scratch và các đề ghép được dựng trong `scripts/grade5-revised-data.mjs`. Chạy `node scripts/publish-grade5-revisions.mjs` sau khi nạp ngân hàng ban đầu để thêm bản mới. Bản cũ dùng cho thống kê riêng, còn tiến độ tính hai bản như cùng một bài.
 
+Bản câu hỏi cơ bản của lớp 5 dùng câu hỏi nhận biết và bài thực hành ngắn. Tệp `lessons/grade5-foundation-edits.txt` ghi các câu được biên soạn lại. Lệnh `node scripts/publish-grade5-foundation.mjs` nạp bản cơ bản cho cơ sở dữ liệu đang dùng đủ 21 bộ v2 gốc. Nếu các bộ v2 đã được chỉnh sửa, lệnh dừng để giữ nội dung admin đã lưu.
+
 ## Cách thêm bài học mới
 
 Đăng nhập trang **Giáo viên** và mở **Thêm bài học**. Nếu tài khoản có nút chuyển chế độ, hãy chọn **Chỉnh sửa** trước.
+
+Admin có thể sửa mọi bài hiện hành từ **Thêm bài học → Quản lý bài học → Sửa**, gồm bài hệ thống và bài của giáo viên ở mọi trường. Giáo viên chỉ sửa được bài do tài khoản của mình tạo trong phạm vi các trường được cấp quyền đăng bài. Admin quản lý các bài cũ chỉ có tên hiển thị của tác giả.
+
+Khi cập nhật bài hệ thống, học sinh nhận đề mới. Các lượt đã nộp vẫn gắn với câu hỏi và đáp án của phiên bản đã làm.
 
 - **Nhập trực tiếp.** Chọn khối, nhập tên bài, thời gian và từng câu hỏi. Mỗi câu có bốn phương án, một đáp án đúng và phần giải thích tùy chọn.
 - **Nhập từ Excel.** Tải mẫu `.xlsx`, điền mỗi câu một dòng và lặp lại khối, tên bài, thời gian ở mọi dòng thuộc cùng bài. Điền đáp án bằng A, B, C hoặc D. Sau khi chọn tệp, kiểm tra danh sách xem trước rồi bấm **Lưu các bài trong tệp**.
@@ -45,7 +51,7 @@ Tên bài mới hiển thị kèm người tạo. Admin có thể đặt **Tên 
 
 - **Admin** đăng nhập bằng tên `admin` và mật khẩu giáo viên hiện tại. Mục **Tài khoản giáo viên** dùng để tạo tài khoản, ghi môn dạy, giao lớp, chọn quyền quản lý thông tin học sinh, đặt lại mật khẩu và khóa tài khoản. Admin xem điểm tất cả các lớp, có quyền sửa thông tin hoặc gộp tên học sinh và xóa lượt làm.
 
-Admin quản lý danh sách trường trong **Tài khoản giáo viên → Quản lý trường học**. Khi tạo hoặc sửa tài khoản, chọn trường rồi giao lớp cho giáo viên. Học sinh chọn trường trước khi làm bài. Bộ lọc **Trường học** ở bảng giáo viên áp dụng cho kết quả, thống kê, lịch sử và file xuất. Mỗi tài khoản giáo viên được truy cập trường và lớp đã giao. Đổi tên trường giữ nguyên kết quả đã lưu. Tắt **Cho học sinh chọn** sẽ ẩn trường ở màn hình làm bài, admin vẫn xem được dữ liệu.
+Admin quản lý danh sách trường trong **Tài khoản giáo viên → Quản lý trường học**. Khi tạo hoặc sửa tài khoản, chọn **Trường chính** và nhập các lớp tại trường đó. Trong **Trường bổ sung**, đánh dấu trường được đăng bài và nhập các lớp phụ trách tại từng trường. Giáo viên có thể chuyển trường ở bộ lọc kết quả để xem các lớp được giao tại trường đó. Giáo viên chọn một trường được cấp quyền khi nhập trực tiếp hoặc tải bài từ Excel. Admin có thể chọn một trường hoặc **Dùng chung tất cả trường**. Học sinh chọn trường trước khi làm bài. Bộ lọc **Trường học** ở bảng giáo viên áp dụng cho kết quả, thống kê, lịch sử và file xuất. Mỗi tài khoản giáo viên được truy cập trường và lớp đã giao. Đổi tên trường giữ nguyên kết quả đã lưu. Tắt **Cho học sinh chọn** sẽ ẩn trường ở màn hình làm bài, admin vẫn xem được dữ liệu.
 
 Dữ liệu có trước chức năng quản lý trường thuộc **Trường Tiểu học Quỳnh Lộc**. Khi nâng cấp, chạy `node scripts/migrate-schools.mjs` với cấu hình CSDL tương ứng trước khi triển khai giao diện mới.
 - **Giáo viên** đăng nhập bằng tài khoản riêng để xem và xuất điểm các lớp được giao. Quyền **Chỉ xem** là mặc định. Quyền **Chỉnh sửa** cho phép sửa họ tên và chuyển học sinh giữa các lớp được giao trong **Bảng xếp hạng → Bảng vàng Học sinh**. Giáo viên đăng nhập lại sau khi admin đổi quyền. Cả hai vai trò đều được thêm bài trực tiếp và nhập bài từ Excel.

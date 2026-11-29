@@ -1,5 +1,5 @@
 import { database, ensureTableOnce, grade, json, loginClientKey } from '../lib/server.js';
-import { loadLesson, questionFeedback, validLessonId } from '../lib/lesson-store.js';
+import { getLessonSchoolIds, loadLesson, questionFeedback, validLessonId } from '../lib/lesson-store.js';
 import { DEFAULT_SCHOOL_ID, validSchoolId } from '../lib/schools.js';
 import { currentAcademicYear } from '../lib/academic-year.js';
 
@@ -15,7 +15,8 @@ return async function handler(request, response) {
     if (!validLessonId(lessonId)) return json(response, 400, { error: 'INVALID_LESSON' });
     const sql = getDatabase();
     const lesson = await loadLesson(sql, lessonId);
-    if (lesson.schoolId && lesson.schoolId !== schoolId) {
+    const allowedSchools = getLessonSchoolIds(lesson);
+    if (allowedSchools.length && !allowedSchools.includes(schoolId)) {
       return json(response, 403, { error: 'SCHOOL_NOT_ALLOWED_FOR_LESSON' });
     }
     const result = grade(lesson, answers);

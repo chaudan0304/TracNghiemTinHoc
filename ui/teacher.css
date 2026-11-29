@@ -11,6 +11,7 @@
   font-family: 'Nunito', system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
+fieldset { min-width: 0; }
 body {
   margin: 0;
   background-color: #e6f9f0;
@@ -655,12 +656,12 @@ th[aria-sort] .ranking-sort {
 #student-edit-class[hidden], #student-edit-class-choice[hidden] { display: none; }
 #student-history-table th { white-space: nowrap; }
 #student-history-table td { overflow-wrap: anywhere; }
-#student-history-table td:nth-child(4), #student-history-table td:nth-child(5) { min-width: 115px; }
+#student-history-table td:nth-child(5), #student-history-table td:nth-child(6) { min-width: 115px; }
 .student-history-class { display: block; margin-top: 3px; color: var(--muted); font-size: .875rem; }
 @media (max-width: 680px) {
-  #student-history-table-container { border: 0; overflow: visible; }
+  #student-history-table-container { position: relative; border: 0; overflow: visible; }
   #student-history-table { display: block; min-width: 0; }
-  #student-history-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #student-history-table thead { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #student-history-table tbody { display: grid; gap: 12px; }
   #student-history-table tr {
     display: grid;
@@ -671,8 +672,9 @@ th[aria-sort] .ranking-sort {
     padding: 12px;
   }
   #student-history-table td { display: block; padding: 0; border: 0; min-width: 0; }
+  #student-history-table td[hidden] { display: none; }
   #student-history-table td:nth-child(1) { grid-column: 1 / -1; font-weight: 800; }
-  #student-history-table td:nth-child(4), #student-history-table td:nth-child(5) { min-width: 0; }
+  #student-history-table td:nth-child(5), #student-history-table td:nth-child(6) { min-width: 0; }
   #student-history-table td[data-label]::before {
     content: attr(data-label);
     display: block;
@@ -682,12 +684,24 @@ th[aria-sort] .ranking-sort {
     margin-bottom: 3px;
   }
 }
-#view-accounts label.form-group { margin: 0; }
+#view-accounts label.form-group { margin: 0; min-width: 0; }
 #view-accounts > p { color: var(--muted); max-width: 76ch; line-height: 1.6; }
-#account-fields { margin-top: 20px; padding: 20px; background: var(--surface, #fff); }
-#account-fields .lesson-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; }
-#account-fields .account-classes-field { grid-column: 1 / -1; }
-#account-fields input, #account-fields select { width: 100%; min-width: 0; }
+#account-fields { margin-top: 20px; padding: 20px; background: var(--surface, #fff); min-width: 0; max-width: 100%; }
+#account-fields .lesson-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; min-width: 0; }
+#account-fields .account-classes-field, .account-publication-field { grid-column: 1 / -1; min-width: 0; }
+.account-publication-field { min-width: 0; max-width: 100%; }
+.account-publication-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
+.account-publication-summary { font-size: .84rem; font-weight: 700; color: var(--primary-dark); }
+.account-publication-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#account-publication-schools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px 14px; margin: 6px 0; }
+.school-assignment { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 12px; background: #f8fffb; min-width: 0; }
+#account-publication-schools label { display: flex; align-items: center; gap: 10px; min-height: 32px; margin: 0; min-width: 0; line-height: 1.35; cursor: pointer; }
+#account-publication-schools input[type="checkbox"],
+.lesson-scope-multi input[type="checkbox"],
+.gradebook-lesson-item input[type="checkbox"] { width: 18px; height: 18px; min-width: 18px; min-height: 18px; padding: 0; margin: 0; flex: 0 0 18px; }
+.school-assignment input[type="text"] { width: 100%; min-width: 0; padding: 8px 12px; font-size: .9rem; }
+.school-assignment input[type="text"][hidden] { display: none; }
+#account-fields input:not([type="checkbox"]):not([type="radio"]), #account-fields select { width: 100%; min-width: 0; }
 #account-fields textarea { width: 100%; min-height: 82px; resize: vertical; padding: 12px 16px; border: 2px solid #cbd5e1; border-radius: 12px; font: inherit; color: inherit; background: #fff; box-sizing: border-box; }
 #account-fields small { color: var(--muted); font-size: .8rem; font-weight: 400; margin-top: 5px; }
 .account-table-container { margin-top: 20px; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
@@ -699,6 +713,12 @@ th[aria-sort] .ranking-sort {
 .account-name { display: block; font-weight: 700; }
 .account-username { display: block; color: var(--muted); font-size: .825rem; margin-top: 4px; }
 .account-class-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.account-class-group { display: grid; gap: 4px; margin-bottom: 8px; }
+.account-class-group:last-child { margin-bottom: 0; }
+.account-class-school { font-size: .78rem; font-weight: 800; color: var(--primary-dark); }
+.account-school-count { display: inline-block; margin-bottom: 6px; padding: 2px 8px; border-radius: 999px; font-size: .76rem; font-weight: 800; background: #e0f2fe; color: #0369a1; }
+.account-school-item { margin-bottom: 3px; }
+.account-school-item:last-child { margin-bottom: 0; }
 .account-class-tag { background: #f0fdfa; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; font-size: .8rem; white-space: nowrap; }
 .account-state { display: inline-block; border-radius: 6px; padding: 4px 8px; font-size: .8rem; font-weight: 600; background: #dcfce7; color: #166534; }
 .account-state.is-inactive { background: #f1f5f9; color: #475569; }
@@ -711,8 +731,14 @@ th[aria-sort] .ranking-sort {
 .lesson-draft-banner[hidden] { display: none; }
 .lesson-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .lesson-scope-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 12px 0 16px; }
-.lesson-scope-bar label { margin-bottom: 0; white-space: nowrap; }
+.lesson-scope-bar > label { margin-bottom: 0; white-space: nowrap; }
 .lesson-scope-bar select { flex: 1 1 260px; max-width: 420px; min-width: 0; }
+.lesson-scope-multi { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 14px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: #f8fffb; }
+.lesson-scope-multi[hidden] { display: none; }
+.lesson-scope-multi label { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: .88rem; cursor: pointer; margin: 0; min-width: 0; white-space: normal; line-height: 1.35; }
+#account-publication-schools label > span, .lesson-scope-multi label > span { min-width: 0; overflow-wrap: break-word; }
+.lesson-scope-hint { width: 100%; margin: 0; color: var(--muted); font-size: .82rem; font-weight: 700; }
+.lesson-scope-hint[hidden] { display: none; }
 .lesson-image-field { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
 .lesson-image-preview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: #f8fffb; }
 .lesson-image-preview-row[hidden] { display: none; }
@@ -720,6 +746,7 @@ th[aria-sort] .ranking-sort {
 .lesson-image-preview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 700; color: var(--muted); }
 .question-stat-image { display: block; max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 10px; border: 1px solid #cdebdc; background: #fff; margin: 0 0 10px; padding: 4px; }
 .btn-compact { padding: 6px 10px; font-size: 0.82rem; white-space: nowrap; }
+.view-students-btn { white-space: nowrap; }
 .attempt-detail-meta { margin: 10px 0 12px; color: var(--muted); font-size: 0.9rem; font-weight: 700; overflow-wrap: anywhere; }
 .attempt-detail-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .attempt-detail-list { display: grid; gap: 12px; }
@@ -749,9 +776,9 @@ dialog .filter-item label { margin-bottom: 2px; }
 @media (max-width: 720px) {
   #account-fields { padding: 16px; }
   #account-fields .lesson-editor-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .account-table-container { border: 0; overflow: visible; }
+  .account-table-container { position: relative; border: 0; overflow: visible; }
   #account-table, #account-list { display: block; }
-  #account-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #account-table thead { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #account-list { display: grid; gap: 12px; }
   #account-list tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; }
   #account-table td { display: block; border: 0; padding: 0; min-width: 0; }

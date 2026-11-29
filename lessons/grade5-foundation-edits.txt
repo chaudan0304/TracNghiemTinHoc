@@ -1,0 +1,119 @@
+[1]
+4|Muốn gõ một bài giới thiệu, em mở phần mềm nào?|Soạn thảo văn bản|Vẽ tranh|Nghe nhạc|Xem ảnh|Phần mềm soạn thảo giúp em gõ và sửa chữ.
+8|Muốn nghe lại bài hát đã lưu, em làm gì?|Mở tệp âm thanh|Mở tệp văn bản|Mở thư mục ảnh|Mở bài trình chiếu mới|Tệp âm thanh lưu nội dung để nghe lại.
+10|Muốn giới thiệu cây của lớp bằng chữ và ảnh trên nhiều trang chiếu, em tạo gì?|Bài trình chiếu|Bản ghi âm|Tệp nhạc|Một bức ảnh|Mỗi trang chiếu có thể chứa chữ và ảnh.
+11|Muốn thu giọng đọc của mình, em dùng thiết bị nào?|Micrô|Loa|Màn hình|Máy in|Micrô thu âm; loa phát âm thanh.
+18|Muốn xem bài vẽ đã lưu hôm qua, em làm gì?|Mở tệp bài vẽ|Tạo bài vẽ trống|Tạo thư mục mới|Đổi hình nền máy tính|Mở đúng tệp giúp em xem lại bài vẽ cũ.
+[2]
+7|Muốn tìm bài về cá heo, em gõ từ khóa nào?|Cá heo|Các loài chim|Cá vàng|Rùa biển|Từ khóa gọi đúng tên con vật em cần tìm.
+11|Biểu tượng nào thường đi cùng ô tìm kiếm?|Kính lúp|Hình ngôi nhà|Dấu cộng|Mũi tên quay lại|Hình kính lúp thường biểu thị chức năng tìm kiếm.
+13|Em tìm “lịc học” mà không thấy kết quả. Em nên thử gì?|Sửa thành “lịch học”|Tìm “lịch thi”|Tìm “lịch nghỉ”|Giữ nguyên “lịc học”|Sửa lỗi chính tả giúp công cụ tìm đúng nội dung.
+20|Muốn quay lại trang vừa xem, em bấm nút nào của trình duyệt?|Quay lại|Tải lại|Trang chủ|Đóng thẻ|Nút Quay lại mở trang em vừa xem trước đó.
+[3]
+2|Muốn biết cách chăm cây hoa hồng, em gõ gì?|Cách chăm sóc cây hoa hồng|Hình vẽ hoa hồng|Cách trồng rau cải|Các loại chậu cây|Từ khóa nêu đúng loại cây và việc em muốn làm.
+11|Muốn biết lớp mình có bao nhiêu bạn đi bộ đến trường hôm nay, em hỏi ai?|Các bạn trong lớp|Các bạn lớp bên|Các bạn nghỉ học hôm nay|Học sinh trường khác|Các bạn trong lớp biết hôm nay mình đến trường bằng cách nào.
+12|Muốn tìm giờ mở cửa thư viện, em cần tìm thông tin gì?|Lịch mở cửa của thư viện|Danh sách sách mới|Sơ đồ giá sách|Ảnh phòng đọc|Lịch mở cửa cho biết em có thể đến thư viện lúc nào.
+14|Muốn biết trường nghỉ ngày nào, em nên xem ở đâu?|Thông báo của trường|Bình luận dưới một video|Quảng cáo trên mạng|Tin nhắn của người lạ|Thông báo của trường là nguồn trực tiếp về lịch nghỉ.
+19|Trong báo cáo, em ghi địa chỉ trang web đã dùng để làm gì?|Để mọi người xem lại nguồn|Để thay tên bài|Để đếm số trang|Để chọn màu chữ|Địa chỉ trang giúp người đọc mở lại nơi em tìm thấy thông tin.
+20|Em cần biết đường đến thư viện xã. Công cụ nào giúp em xem đường đi?|Bản đồ số|Lịch điện tử|Ứng dụng vẽ|Máy tính bỏ túi|Bản đồ số hiển thị địa điểm và đường đi.
+[4]
+11|Thư mục gốc nằm ở đâu trong cây thư mục đang xem?|Ở trên cùng|Ở cuối mỗi nhánh|Bên trong tệp ảnh|Sau tất cả tệp|Các nhánh thư mục bắt đầu từ thư mục gốc.
+13|Thư mục Bài 1 nằm ngay trong thư mục Toán. Thư mục nào là thư mục cha của Bài 1?|Toán|Bài 1|Cả hai thư mục|Một tệp trong Bài 1|Thư mục cha chứa trực tiếp thư mục con.
+14|Muốn giữ cả tệp cũ và một bản giống hệt trong thư mục khác, em làm gì?|Sao chép rồi dán|Cắt rồi dán|Xóa rồi tạo thư mục|Chỉ đổi tên tệp|Sao chép rồi dán tạo một bản ở nơi mới và giữ bản gốc.
+18|Muốn đổi tên thư mục Ảnh thành Ảnh lớp 5, em chọn lệnh nào?|Đổi tên|Sao chép|Mở|Xóa|Lệnh Đổi tên thay tên của thư mục đã chọn.
+[5]
+1|An tự vẽ một bức tranh. Ai là tác giả của bức tranh?|An|Bạn xem tranh đầu tiên|Người mở tệp tranh|Người in tranh|Tác giả là người tạo ra bức tranh.
+5|Một bạn tự viết bài thơ. Bạn ấy là ai đối với bài thơ?|Tác giả|Người đọc|Người in|Người sưu tầm|Người viết bài thơ là tác giả của bài thơ.
+12|Em đã được phép dùng ảnh. Nên ghi nguồn ở đâu để dễ thấy?|Dưới ảnh hoặc trong mục nguồn ảnh|Trong tên thư mục tải ảnh|Trong mật khẩu của máy|Trong tên phần mềm|Ghi nguồn gần ảnh hoặc trong mục nguồn giúp người đọc tìm lại ảnh.
+13|Em xem miễn phí một video trên mạng. Trước khi đăng lại video, em cần kiểm tra gì?|Người làm có cho phép đăng lại không|Video có dài hơn một phút không|Em đã bấm thích video chưa|Ảnh bìa video có đẹp không|Xem miễn phí và đăng lại là hai quyền khác nhau.
+15|Một ảnh ghi “được dùng nếu ghi nguồn”. Em cần ghi gì khi dùng?|Nguồn của ảnh|Tên trình duyệt|Tên máy in|Mật khẩu tài khoản|Ghi nguồn là điều kiện người chia sẻ ảnh đã nêu.
+19|Em cần ảnh cây trong lớp mà chưa tìm được ảnh trên mạng có quyền dùng rõ ràng. Em có thể làm gì?|Tự chụp ảnh cây của lớp|Xóa tên tác giả trên ảnh mẫu|Đổi tên ảnh mẫu rồi dùng|Dùng mọi ảnh thấy đầu tiên|Em có thể tự tạo ảnh để minh họa cho bài của mình.
+[6]
+7|Trên nền trắng, màu chữ nào dễ đọc nhất trong các màu sau?|Đen|Trắng|Vàng nhạt|Xám rất nhạt|Chữ đen nổi rõ trên nền trắng.
+9|Nút I trong nhóm định dạng chữ thường làm chữ thế nào?|In nghiêng|In đậm|Gạch chân|Tăng cỡ|Nút I dùng để in nghiêng phần chữ đã chọn.
+12|Muốn gạch chân từ “Tin học”, em chọn nút nào?|U|B|I|Nút đổi màu chữ|Nút U dùng để gạch chân phần chữ đã chọn.
+17|Muốn tiêu đề to hơn, em đổi mục nào?|Cỡ chữ|Màu chữ|Kiểu in nghiêng|Màu nền trang|Tăng cỡ chữ làm chữ hiển thị to hơn.
+19|Muốn thêm một ảnh vào văn bản, em tìm lệnh nào?|Chèn ảnh|Đổi cỡ chữ|Gạch chân|Căn giữa|Lệnh Chèn ảnh đưa hình vào văn bản.
+20|Muốn đổi chữ từ Arial sang Times New Roman, em chọn mục nào?|Phông chữ|Cỡ chữ|Màu chữ|Gạch chân|Arial và Times New Roman là tên hai phông chữ.
+[7]
+12|Khi gõ xong một đoạn và muốn bắt đầu đoạn mới, em bấm phím nào?|Enter|Shift|Esc|Caps Lock|Enter kết thúc đoạn hiện tại và bắt đầu đoạn mới.
+13|Muốn xóa kí tự ngay bên trái con trỏ, em dùng phím nào?|Backspace|Enter|Shift|Ctrl|Backspace xóa kí tự đứng ngay trước con trỏ.
+14|Vừa dán nhầm một đoạn văn, em dùng lệnh nào để trở về bước trước?|Hoàn tác|Lưu|In|Sao chép|Hoàn tác hủy thao tác vừa thực hiện.
+20|Muốn giữ bản gốc và lưu bản đã sửa dưới tên khác, em dùng lệnh nào?|Lưu thành (Save As)|Lưu vào tệp đang mở|In|Đóng|Lưu thành tạo một tệp với tên mới.
+[8a]
+2|Muốn vẽ hình tròn, em bắt đầu bằng công cụ hình nào?|Hình elip|Hình chữ nhật|Đường thẳng|Hình tam giác|Công cụ Hình elip có thể vẽ hình tròn.
+7|Công cụ Tẩy dùng để làm gì?|Xóa một phần nét vẽ|Tô màu một vùng|Thêm chữ|Vẽ đường thẳng|Tẩy giúp xóa phần nét em đưa công cụ qua.
+12|Muốn vẽ một đoạn thẳng, em chọn công cụ nào?|Đường thẳng|Tô màu|Tẩy|Chèn chữ|Công cụ Đường thẳng tạo nét thẳng giữa hai điểm.
+14|Muốn chọn đúng màu đang có trên tranh, em có thể dùng công cụ nào?|Lấy màu|Chèn chữ|Phóng to|Tẩy|Công cụ Lấy màu lấy màu ở vị trí em bấm trên tranh.
+15|Muốn nhìn rõ một chi tiết nhỏ mà giữ nguyên kích thước hình, em dùng gì?|Phóng to vùng xem|Tẩy chi tiết|Đổi màu nét|Vẽ hình mới|Phóng to vùng xem giúp quan sát mà không thay đổi hình.
+[8b]
+12|Đã tạm dừng video để làm theo. Muốn xem tiếp, em bấm gì?|Phát|Tắt tiếng|Đóng video|Quay lại trang trước|Nút Phát tiếp tục video từ chỗ đang dừng.
+13|Một đoạn hướng dẫn rất nhỏ tiếng. Em có thể làm gì để nghe rõ hơn?|Tăng âm lượng vừa phải|Tăng tốc độ phát|Đóng trình phát|Chuyển sang video khác|Tăng âm lượng giúp nghe lời hướng dẫn rõ hơn.
+14|Em muốn xem lại đoạn đầu video. Em có thể làm gì?|Kéo thanh thời gian về đầu|Kéo thanh thời gian về cuối|Tắt âm thanh|Bấm toàn màn hình|Thanh thời gian giúp chọn đoạn muốn xem.
+18|Video cho thấy bước đầu là gấp giấy, bước sau mới dán. Em làm gì trước?|Gấp giấy|Dán giấy|Trang trí|Cất sản phẩm|Làm theo thứ tự giúp sản phẩm thành hình đúng cách.
+[9a]
+3|Vừa tô nhầm màu nền thiệp. Em dùng lệnh nào để bỏ thao tác đó?|Hoàn tác|Lưu|In|Mở tệp|Hoàn tác đưa bản vẽ về trước khi tô nhầm.
+5|Muốn thêm câu “Chúc mừng sinh nhật” vào thiệp, em dùng công cụ nào?|Chèn chữ|Tô màu|Tẩy|Đường thẳng|Công cụ Chèn chữ giúp đưa lời chúc vào hình.
+7|Hình nào phù hợp để trang trí thiệp sinh nhật?|Bánh sinh nhật|Sơ đồ đường đi|Bảng nhân|Biển báo giao thông|Hình bánh sinh nhật phù hợp với chủ đề thiệp.
+11|Muốn tạo đường viền hình chữ nhật quanh thiệp, em dùng công cụ nào?|Hình chữ nhật|Hình elip|Tẩy|Chèn chữ|Công cụ Hình chữ nhật giúp vẽ khung bốn cạnh.
+12|Lời chúc đang quá nhỏ. Em nên chỉnh gì?|Tăng cỡ chữ|Đổi tên tệp|Tăng âm lượng|Thu nhỏ chữ|Tăng cỡ chữ giúp người nhận dễ đọc.
+[9b]
+5|Muốn làm ống đựng bút cho bàn học, em chọn vật liệu nào trong các vật sau?|Hộp bìa sạch và cứng|Giấy ăn ướt|Túi giấy đã rách|Bìa mềm bị ướt|Hộp bìa cứng giữ được hình dạng khi để bút.
+12|Video yêu cầu ba que gỗ. Trước khi làm, em nên làm gì?|Đếm đủ ba que gỗ|Chuẩn bị hai que|Bỏ qua que gỗ|Chọn ba tờ giấy|Đếm đúng số lượng giúp chuẩn bị đủ vật liệu.
+13|Muốn làm hộp đựng bút, sau khi chuẩn bị hộp sạch, em xem gì để biết bước tiếp theo?|Đoạn hướng dẫn bước kế tiếp|Nhạc nền của video|Ảnh đại diện kênh|Lượt thích của video|Đoạn hướng dẫn kế tiếp cho biết thao tác cần làm.
+19|Làm xong ống đựng bút, em thử thế nào?|Đặt vài cây bút vào ống|Đặt ống vào túi khi còn ướt|Chỉ nhìn tên video|Gấp ống lại|Dùng thử giúp em biết ống có giữ được bút hay không.
+[10]
+5|Chuỗi lệnh là “hiện” → “nói Xin chào”. Lệnh nào chạy trước?|Hiện|Nói Xin chào|Ẩn|Đổi phông nền|Trong chuỗi này, khối Hiện đứng đầu.
+9|Chuỗi lệnh là “di chuyển” → “nói Xin chào” → “ẩn”. Nhân vật làm gì cuối cùng?|Ẩn|Di chuyển|Nói Xin chào|Hiện|Khối Ẩn đứng cuối chuỗi lệnh.
+11|Muốn nhân vật hiện lên rồi nói lời chào, em xếp lệnh thế nào?|Hiện → Nói|Nói → Hiện|Ẩn → Nói|Nói → Ẩn|Lệnh Hiện đứng trước để người xem thấy nhân vật khi nhân vật chào.
+13|Muốn nhân vật chờ một giây rồi phát tiếng trống, em xếp lệnh thế nào?|Chờ → Phát tiếng trống|Phát tiếng trống → Chờ|Phát tiếng trống → Di chuyển|Chờ → Đổi phông nền|Khối Chờ đặt trước để tiếng trống phát sau một giây.
+18|Sau lệnh “nói Xin chào”, em muốn nhân vật ẩn đi. Em nối thêm lệnh nào?|Ẩn|Hiện|Quay|Đợi|Lệnh Ẩn làm nhân vật biến khỏi sân khấu.
+20|Cùng một chuỗi lệnh, dưới “khi bấm cờ xanh” là “đổi phông nền” rồi “nói Xin chào”. Điều gì xảy ra trước?|Đổi phông nền|Nói Xin chào|Dừng chương trình|Ẩn nhân vật|Sau khi bấm cờ xanh, khối Đổi phông nền chạy trước khối Nói.
+[11]
+6|Trong khối “lặp lại 4 lần”, em sửa số 4 thành 2. Chương trình lặp mấy lần?|2 lần|4 lần|6 lần|8 lần|Số ghi trong khối là số lần lặp.
+8|Muốn nhân vật nói “Chào” ở mỗi lượt lặp, em đặt lệnh Nói ở đâu?|Trong khối lặp|Trước khối lặp|Sau khối lặp|Tách khỏi chuỗi lệnh|Các lệnh bên trong chạy trong mỗi lượt lặp.
+11|Muốn đi 5 bước ở mỗi lượt, em đặt khối nào bên trong khối lặp?|Di chuyển 5 bước|Lặp lại 5 lần|Chờ 5 giây|Nói “5 bước”|Khối Di chuyển 5 bước làm nhân vật đi 5 bước mỗi lần chạy.
+14|Em muốn nhân vật nói “Xong” một lần sau khi lặp. Đặt khối Nói ở đâu?|Ngay sau khối lặp|Trong khối lặp|Ngay trước khối lặp|Tách khỏi chương trình|Lệnh nằm sau khối lặp sẽ chạy khi khối lặp hoàn thành.
+16|Muốn làm một việc liên tục cho đến khi bấm nút Dừng, em dùng khối nào?|Liên tục|Lặp lại 1 lần|Nếu … thì|Chờ 1 giây|Khối Liên tục lặp hành động trong khi chương trình còn chạy.
+20|Khối lặp 3 lần chứa lệnh đổi trang phục. Mỗi lượt, nhân vật đổi trang phục mấy lần?|1 lần|2 lần|3 lần|4 lần|Mỗi lượt chạy lệnh đổi trang phục một lần.
+[12]
+5|Muốn nhân vật để lại nét khi di chuyển, em dùng khối nào trước?|Đặt bút|Nhấc bút|Xóa tất cả|Chờ 1 giây|Khi đã đặt bút, nhân vật di chuyển sẽ để lại nét vẽ.
+7|Em muốn đổi nét vẽ từ màu đỏ sang màu xanh. Em chọn lệnh nào?|Đặt màu bút thành xanh|Nhấc bút|Đổi phông nền sang xanh|Tăng số lần lặp|Khối đặt màu bút thay đổi màu của nét vẽ tiếp theo.
+11|Muốn nét vẽ dày hơn, em thay đổi gì?|Kích thước bút|Màu bút|Số lần lặp|Góc quay|Tăng kích thước bút làm nét vẽ dày hơn.
+14|Mỗi cạnh cần dài 20 bước. Em nhập số nào vào khối Di chuyển để vẽ một cạnh?|20|4|40|80|Số trong khối Di chuyển là độ dài của một cạnh.
+15|Muốn di chuyển nhân vật mà không vẽ thêm nét, em dùng khối nào trước?|Nhấc bút|Đặt bút|Đặt màu bút|Tăng kích thước bút|Nhấc bút giúp nhân vật di chuyển mà không để lại nét.
+16|Muốn xóa nét cũ trên sân khấu để vẽ lại, em dùng khối Bút nào?|Xóa tất cả|Đặt bút|Đặt màu bút|Đặt kích thước bút|Khối Xóa tất cả xóa các nét bút cũ.
+17|Khi dùng các khối Bút trong Scratch, nét vẽ xuất hiện ở đâu?|Trên sân khấu|Trong danh sách nhân vật|Trong vùng ghép lệnh|Trong ô tên dự án|Nét bút hiện trên sân khấu khi nhân vật di chuyển.
+20|Lặp 4 lần “đi 20 bước rồi quay 90 độ”. Nếu đổi 20 thành 30, cạnh hình thay đổi thế nào?|Dài thêm 10 bước|Ngắn đi 10 bước|Giữ nguyên 20 bước|Dài thành 90 bước|Độ dài cạnh tăng từ 20 lên 30 bước.
+[13]
+11|Trong câu “Nếu nhấn phím cách thì nhân vật nhảy”, hành động là gì?|Nhân vật nhảy|Nhấn phím cách|Đổi hình nền|Kiểm tra điểm|Khi điều kiện nhấn phím cách đúng, nhân vật thực hiện hành động nhảy.
+12|Trong câu “Nếu trời mưa thì mang áo mưa”, điều kiện là gì?|Trời mưa|Mang áo mưa|Gấp áo mưa|Đến lớp|Điều kiện trong câu là việc trời có mưa hay không.
+13|Luật: nếu chạm vạch thì nói “Tới đích”, nếu không thì nói “Đi tiếp”. Chưa chạm vạch, nhân vật nói gì?|Đi tiếp|Tới đích|Bắt đầu|Chạm vạch|Chưa chạm vạch nên nhân vật chạy nhánh Nếu không.
+14|Nếu điểm bằng 3, câu “điểm bằng 5” đúng hay sai?|Sai vì 3 khác 5|Đúng vì 3 bằng 5|Đúng vì 3 nhỏ hơn 5|Sai vì 3 lớn hơn 5|Ba và năm là hai số khác nhau.
+20|Nếu chạm màu đỏ thì nhân vật dừng. Nhân vật đang chạm màu đỏ. Nhân vật làm gì?|Dừng|Tiếp tục đi|Đổi màu|Phát nhạc|Điều kiện đúng nên nhân vật thực hiện lệnh Dừng.
+[14]
+5|Để ghi số quyển sách mượn, tên biến nào dễ hiểu nhất?|Số sách mượn|Màu nền|Tên bạn|Âm lượng|Tên biến nên nói rõ thông tin được lưu.
+11|Sau khối “hỏi … và đợi”, em dùng khối giá trị nào để lấy nội dung đã nhập?|Trả lời|Điểm|Bộ đếm giờ|Âm lượng|Khối Trả lời trong nhóm Cảm biến cho biết nội dung người dùng vừa nhập.
+12|Em gõ “An” để trả lời câu hỏi trong Scratch. Khối Trả lời cho giá trị nào?|An|Câu hỏi|Phím Enter|Tên dự án|Khối Trả lời lấy đúng nội dung đã nhập.
+13|Muốn tạo biến “Điểm”, em mở nhóm lệnh nào?|Các biến|Chuyển động|Âm thanh|Hiển thị|Nhóm Các biến có lệnh tạo biến mới.
+17|Biến Điểm đang là 6. Khối “đặt Điểm thành 0” cho kết quả gì?|Điểm là 0|Điểm là 6|Điểm là 7|Điểm là 60|Khối Đặt thay giá trị cũ bằng giá trị mới.
+19|Muốn tăng Điểm thêm 1 mà giữ số điểm đã có, em dùng lệnh nào?|Thay đổi Điểm một lượng 1|Đặt Điểm thành 1|Ẩn biến Điểm|Đặt Điểm thành 0|Khối Thay đổi cộng thêm 1 vào giá trị hiện tại.
+20|Biến Số lượt đang là 4. Sau khi bớt 1 lượt, biến còn bao nhiêu?|3|2|4|5|Bốn bớt một còn ba.
+[15]
+9|Trong khối “số bút > 2”, dấu > đọc là gì?|Lớn hơn|Nhỏ hơn|Bằng|Cộng|Dấu > dùng để kiểm tra vế bên trái có lớn hơn vế bên phải không.
+13|Nếu số táo là 5, biểu thức “số táo + 2” cho kết quả nào?|7|3|10|52|Năm cộng hai bằng bảy.
+14|Muốn chia 8 phần quà đều cho 2 bạn, em chọn biểu thức nào?|8 ÷ 2|8 × 2|8 + 2|8 − 2|Phép chia cho biết mỗi bạn nhận được bao nhiêu phần.
+16|Muốn kiểm tra “điểm nhỏ hơn 5”, em dùng khối nào?|điểm < 5|điểm > 5|điểm = 5|điểm + 5|Dấu < có nghĩa là nhỏ hơn.
+20|Biến Điểm có giá trị 4. Biểu thức “Điểm × 2” bằng bao nhiêu?|8|6|2|42|Bốn nhân hai bằng tám.
+[16]
+7|Kịch bản viết “mèo chào rồi đổi trang phục”. Việc nào làm trước?|Mèo chào|Mèo đổi trang phục|Mèo ẩn|Mèo dừng|Trong kịch bản này, lời chào được thực hiện trước.
+12|Kịch bản có Mèo nói và Thỏ nhảy. Em đặt lệnh Nhảy vào nhân vật nào?|Thỏ|Mèo|Phông nền|Cả hai nhân vật|Lệnh của nhân vật nào được ghép trong phần lập trình của nhân vật đó.
+15|Muốn câu chuyện bắt đầu khi bấm cờ xanh, em dùng khối nào?|Khi bấm vào cờ xanh|Khi bấm vào nhân vật|Khi nhận thông báo|Khi bấm phím cách|Khối sự kiện cờ xanh chạy khi người xem bấm cờ xanh.
+17|Kịch bản yêu cầu Mèo nói “Xin chào”, nhưng Mèo nói “Tạm biệt”. Em sửa khối nào?|Khối Nói|Khối Di chuyển|Khối Chờ|Khối Lặp lại|Nội dung lời thoại nằm trong khối Nói.
+20|Kịch bản cần đổi từ cảnh lớp học sang cảnh sân trường. Em dùng lệnh nào?|Đổi phông nền|Đổi tên dự án|Đổi biến Điểm|Di chuyển 10 bước|Phông nền cho biết câu chuyện đang diễn ra ở đâu.
+[lap-trinh-scratch-co-ban]
+4|Muốn dừng chương trình Scratch đang chạy, em bấm gì?|Nút Dừng màu đỏ|Cờ xanh|Nút thêm nhân vật|Nút thêm phông nền|Nút Dừng màu đỏ kết thúc hoạt động đang chạy.
+10|Em ghép các khối lệnh Scratch ở đâu?|Vùng lập trình|Sân khấu|Ô tên dự án|Danh sách phông nền|Vùng lập trình là nơi kéo thả và nối các khối lệnh.
+11|Muốn mèo có thêm một bạn thỏ trên sân khấu, em chọn gì?|Thêm nhân vật|Thêm phông nền|Đổi tên dự án|Lưu về máy|Nút thêm nhân vật cho phép chọn thêm Thỏ.
+12|Em xem các nhân vật đã thêm ở đâu?|Danh sách nhân vật|Danh sách khối âm thanh|Ô tên dự án|Trình chọn màu|Danh sách nhân vật liệt kê các nhân vật của dự án.
+13|Muốn mèo đổi dáng từ đứng sang chạy, em đổi gì?|Trang phục của mèo|Tên dự án|Màu phông nền|Số lần lặp|Trang phục quyết định hình dáng của nhân vật.

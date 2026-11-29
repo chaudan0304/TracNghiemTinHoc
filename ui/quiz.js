@@ -65,26 +65,53 @@ async function initializeQuiz() {
     const lessonResponse = await fetch(lessonUrl);
     if (!lessonResponse.ok) throw new Error("Không tải được bài học");
     const lesson = await lessonResponse.json();
-    if (lesson.redirectLessonId) {
+    function openCurrentVersion() {
+      if (!lesson.redirectLessonId) return false;
       const updatedUrl = new URL(location.href);
       updatedUrl.searchParams.set('bai', lesson.redirectLessonId);
       location.replace(updatedUrl.href);
-      return;
+      return true;
+    }
+    if (lesson.redirectLessonId) {
+      const draft = loadQuizDraft(lessonId, lesson.questions);
+      if (!draft || (schools.length && !schools.some(school => school.id === draft.schoolId))) {
+        openCurrentVersion();
+        return;
+      }
+    }
+    function allowedLessonSchools() {
+      if (Array.isArray(lesson?.schoolIds) && lesson.schoolIds.length) return lesson.schoolIds;
+      return lesson?.schoolId ? [lesson.schoolId] : [];
     }
     function applyLessonSchoolLock() {
-      if (!lesson?.schoolId || !schools.length) return;
-      const targetSchool = schools.find(item => item.id === lesson.schoolId);
+      const lessonSchools = allowedLessonSchools();
+      if (!lessonSchools.length || !schools.length) return;
+      const matched = schools.filter(item => lessonSchools.includes(item.id));
       const schoolStatus = document.getElementById('school-load-status');
-      if (targetSchool) {
-        schoolSelect.replaceChildren(new Option(targetSchool.name, targetSchool.id));
-        schoolSelect.value = targetSchool.id;
-        schoolSelect.disabled = true;
-        schoolStatus.textContent = `🏫 Bài học dành riêng cho ${targetSchool.name}.`;
-      } else {
+      if (!matched.length) {
         schoolSelect.replaceChildren(new Option('Trường chưa mở nhận bài', ''));
         schoolSelect.disabled = true;
         schoolStatus.textContent = '⚠️ Bài học này thuộc trường hiện chưa mở nhận bài.';
+        return;
       }
+      if (matched.length === 1) {
+        schoolSelect.replaceChildren(new Option(matched[0].name, matched[0].id));
+        schoolSelect.value = matched[0].id;
+        schoolSelect.disabled = true;
+        schoolStatus.textContent = lessonSchools.length === 1
+          ? `🏫 Bài học dành riêng cho ${matched[0].name}.`
+          : `🏫 Bài học áp dụng cho ${matched[0].name}.`;
+        return;
+      }
+      let previous = schoolSelect.value;
+      if (!matched.some(item => item.id === previous)) {
+        try { previous = localStorage.getItem(LAST_SCHOOL_KEY) || ''; } catch { previous = ''; }
+      }
+      schoolSelect.replaceChildren(new Option('Chọn trường của em', ''));
+      for (const item of matched) schoolSelect.add(new Option(item.name, item.id));
+      if (matched.some(item => item.id === previous)) schoolSelect.value = previous;
+      schoolSelect.disabled = false;
+      schoolStatus.textContent = `🏫 Bài học áp dụng cho ${matched.length} trường trong danh sách.`;
     }
     applyLessonSchoolLock();
     if (!Array.isArray(lesson.questions) || !lesson.questions.length || lesson.questions.some(q => !Array.isArray(q.options))) throw new Error("Dữ liệu câu hỏi không hợp lệ");
@@ -344,13 +371,15 @@ async function initializeQuiz() {
      * =========================================================================
      */
     function startGame() {
+      if (openCurrentVersion()) return;
       const nameInput = document.getElementById("student-name-input");
       const classInput = document.getElementById("student-class-input");
 
       const cleanName = nameInput.value.trim();
       const cleanClass = classInput.value.trim().toUpperCase();
       const school = schools.find(item => item.id === schoolSelect.value);
-      const schoolLockedValid = Boolean(lesson.schoolId && school && school.id === lesson.schoolId);
+      const allowedSchools = allowedLessonSchools();
+      const schoolLockedValid = Boolean(allowedSchools.length && school && allowedSchools.includes(school.id));
       if (!school || (schoolSelect.disabled && !schoolLockedValid)) {
         showFormError('Em hãy chọn trường học trước khi bắt đầu nhé!');
         schoolSelect.focus();
@@ -515,10 +544,12 @@ async function initializeQuiz() {
     function discardDraft() {
       soundFX.playClick();
       clearQuizDraft(lessonId);
+      if (openCurrentVersion()) return;
       refreshDraftBanner();
     }
 
     function restartGame() {
+      if (openCurrentVersion()) return;
       pendingSubmission = null;
       soundFX.playClick();
       stopTimer();

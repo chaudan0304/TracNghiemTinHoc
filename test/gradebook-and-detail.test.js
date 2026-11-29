@@ -151,3 +151,20 @@ test('teacher API serves attempt-detail and gradebook with strict scope and vali
   assert.equal(scopedTeacherGradebook.code, 200);
   assert.equal(scopedTeacherGradebook.body.students[0].averageScore, 9.5);
 });
+
+test('gradebook supports multi-school lesson scopes and separates same-named classes across schools', () => {
+  const catalog = [
+    { id: 'lop-4-global', grade: 4, lessonTitle: 'Bài chung', hidden: false },
+    { id: 'lop-4-ab', grade: 4, lessonTitle: 'Bài A+B', hidden: false, schoolIds: ['school-a', 'school-b'] },
+    { id: 'lop-4-c', grade: 4, lessonTitle: 'Bài riêng C', hidden: false, schoolId: 'school-c' }
+  ];
+  const resolved = resolveGradebookCatalog(catalog, '4', null, ['school-a', 'school-b']);
+  assert.deepEqual(resolved.selectedIds, ['lop-4-global', 'lop-4-ab']);
+
+  const students = buildGradebookStudents([
+    { school_id: 'school-a', student_name: 'Nguyễn An', class_name: '4A1', lesson_id: 'lop-4-global', max_score: 10, latest_score: 10 },
+    { school_id: 'school-b', student_name: 'Nguyễn An', class_name: '4A1', lesson_id: 'lop-4-global', max_score: 7.5, latest_score: 7.5 }
+  ], resolved.selectedLessons, 'max');
+  assert.equal(students.length, 2);
+  assert.deepEqual(students.map(s => [s.schoolId, s.averageScore]), [['school-a', 10], ['school-b', 7.5]]);
+});
