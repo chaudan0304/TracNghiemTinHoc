@@ -1,6 +1,6 @@
 # Chinh phục Tin học
 
-Ứng dụng web luyện tập trắc nghiệm Tin học Tiểu học theo Chương trình GDPT 2018. Ngân hàng câu hỏi và kết quả luyện tập được lưu trên Neon Postgres. Học sinh nhận phản hồi khi chọn đáp án và xem lại bài đã làm.
+Ứng dụng web luyện tập trắc nghiệm Tin học cho Tiểu học (lớp 3–5), THCS (lớp 6–9) và THPT (lớp 10–12). Ngân hàng câu hỏi và kết quả luyện tập được lưu trên Neon Postgres. Học sinh nhận phản hồi khi chọn đáp án và xem lại bài đã làm.
 
 ## Cấu trúc dự án
 
@@ -38,6 +38,8 @@ Bản câu hỏi cơ bản của lớp 5 dùng câu hỏi nhận biết và bài
 
 Admin có thể sửa mọi bài hiện hành từ **Thêm bài học → Quản lý bài học → Sửa**, gồm bài hệ thống và bài của giáo viên ở mọi trường. Giáo viên chỉ sửa được bài do tài khoản của mình tạo trong phạm vi các trường được cấp quyền đăng bài. Admin quản lý các bài cũ chỉ có tên hiển thị của tác giả.
 
+Với bài dành riêng cho một hoặc nhiều trường, admin có thể bấm **Sao chép**, chọn một trường đang hoạt động có khối tương ứng và đặt tên cho bài mới. Bản sao giữ câu hỏi, đáp án, lời giải, ảnh, thời gian và trạng thái ẩn của bài gốc. Mỗi bài có lượt làm và kết quả riêng.
+
 Khi cập nhật bài hệ thống, học sinh nhận đề mới. Các lượt đã nộp vẫn gắn với câu hỏi và đáp án của phiên bản đã làm.
 
 - **Nhập trực tiếp.** Chọn khối, nhập tên bài, thời gian và từng câu hỏi. Mỗi câu có bốn phương án, một đáp án đúng và phần giải thích tùy chọn.
@@ -52,6 +54,14 @@ Tên bài mới hiển thị kèm người tạo. Admin có thể đặt **Tên 
 - **Admin** đăng nhập bằng tên `admin` và mật khẩu giáo viên hiện tại. Mục **Tài khoản giáo viên** dùng để tạo tài khoản, ghi môn dạy, giao lớp, chọn quyền quản lý thông tin học sinh, đặt lại mật khẩu và khóa tài khoản. Admin xem điểm tất cả các lớp, có quyền sửa thông tin hoặc gộp tên học sinh và xóa lượt làm.
 
 Admin quản lý danh sách trường trong **Tài khoản giáo viên → Quản lý trường học**. Khi tạo hoặc sửa tài khoản, chọn **Trường chính** và nhập các lớp tại trường đó. Trong **Trường bổ sung**, đánh dấu trường được đăng bài và nhập các lớp phụ trách tại từng trường. Giáo viên có thể chuyển trường ở bộ lọc kết quả để xem các lớp được giao tại trường đó. Giáo viên chọn một trường được cấp quyền khi nhập trực tiếp hoặc tải bài từ Excel. Admin có thể chọn một trường hoặc **Dùng chung tất cả trường**. Học sinh chọn trường trước khi làm bài. Bộ lọc **Trường học** ở bảng giáo viên áp dụng cho kết quả, thống kê, lịch sử và file xuất. Mỗi tài khoản giáo viên được truy cập trường và lớp đã giao. Đổi tên trường giữ nguyên kết quả đã lưu. Tắt **Cho học sinh chọn** sẽ ẩn trường ở màn hình làm bài, admin vẫn xem được dữ liệu.
+
+Giáo viên có thể tự cập nhật danh sách lớp của mình bằng nút **Sửa lớp giảng dạy** cạnh bộ lọc **Trường học** trên bảng kết quả. Chọn trường đã được admin cấp, nhập các lớp cách nhau bằng dấu phẩy rồi lưu. Danh sách này quyết định các lớp giáo viên xem được kết quả tại trường đó. Để trống danh sách sẽ bỏ quyền xem kết quả của các lớp tại trường đã chọn.
+
+Bộ lọc **Trường học** hiển thị cả các trường đã được cấp nhưng chưa có lớp. Giáo viên có thể chọn trường đó và khai báo lớp giảng dạy để xem kết quả.
+
+Trong **Quản lý trường học**, admin chọn một hoặc nhiều cấp cho mỗi trường. Trường Tiểu học Quỳnh Lộc được cấu hình cấp Tiểu học khi nâng cấp. Với các trường cũ còn lại, admin kiểm tra các mục **Chưa xác nhận cấp học** rồi lưu cấp phù hợp. Trước khi xác nhận, trường vẫn có thể truy cập bài theo phạm vi đã cấp. Với trường đã cấu hình, học sinh chỉ thấy các khối phù hợp và cần nhập lớp cùng khối với bài khi làm.
+
+Tạo bài trực tiếp và tệp Excel mẫu hỗ trợ khối 3–12. Mỗi lần nhập Excel áp dụng cho cùng phạm vi trường, nên có thể chia tệp theo cấp nếu các bài dành cho những trường khác nhau.
 
 Dữ liệu có trước chức năng quản lý trường thuộc **Trường Tiểu học Quỳnh Lộc**. Khi nâng cấp, chạy `node scripts/migrate-schools.mjs` với cấu hình CSDL tương ứng trước khi triển khai giao diện mới.
 - **Giáo viên** đăng nhập bằng tài khoản riêng để xem và xuất điểm các lớp được giao. Quyền **Chỉ xem** là mặc định. Quyền **Chỉnh sửa** cho phép sửa họ tên và chuyển học sinh giữa các lớp được giao trong **Bảng xếp hạng → Bảng vàng Học sinh**. Giáo viên đăng nhập lại sau khi admin đổi quyền. Cả hai vai trò đều được thêm bài trực tiếp và nhập bài từ Excel.

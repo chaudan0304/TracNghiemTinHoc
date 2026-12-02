@@ -6,7 +6,7 @@ export async function seedLessons(sql) {
   const seedDirectory = new URL('../lessons/', import.meta.url);
   const ids = JSON.parse(await readFile(new URL('index.json', seedDirectory), 'utf8'));
   const lessons = await Promise.all(ids.map(async id => {
-    const grade = /^lop-([345])-[a-z0-9-]+$/.exec(id)?.[1];
+    const grade = /^lop-(1[0-2]|[3-9])-[a-z0-9-]+$/.exec(id)?.[1];
     if (!grade) throw new Error(`Invalid seed lesson ID: ${id}`);
     const lesson = JSON.parse(await readFile(new URL(`${id}.json`, seedDirectory), 'utf8'));
     if (lesson.id !== id) throw new Error(`Seed lesson ID mismatch: ${id}`);

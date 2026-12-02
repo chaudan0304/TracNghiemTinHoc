@@ -402,10 +402,40 @@ tbody tr:hover {
 .account-details dd { margin: 0; color: var(--muted); overflow-wrap: break-word; }
 .account-profile-form { margin: 10px 0; }
 .account-profile-form .form-group { margin: 8px 0; }
-.account-profile-form input { min-width: 0; padding: 7px 9px; }
+.account-profile-form input, .account-profile-form select { min-width: 0; width: 100%; padding: 7px 9px; }
 .account-profile-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .account-profile-edit { margin-bottom: 8px; }
-#teacher-personal-status:empty { display: none; }
+#teacher-personal-status:empty, #teacher-classes-status:empty { display: none; }
+.teaching-classes-dialog, .lesson-copy-dialog {
+  width: calc(100% - 32px);
+  max-width: 32rem;
+  padding: 24px;
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 16px 48px rgba(15, 23, 42, .24);
+}
+.teaching-classes-dialog::backdrop, .lesson-copy-dialog::backdrop { background: rgba(15, 23, 42, .42); }
+.teaching-classes-dialog.is-inline, .lesson-copy-dialog[open].is-inline { display: block; position: static; width: 100%; margin: 0 0 16px; box-shadow: none; }
+.teaching-classes-dialog h2, .lesson-copy-dialog h2 { margin: 0 0 18px; font-size: 1.3rem; line-height: 1.25; }
+.lesson-copy-dialog select, .lesson-copy-dialog input { width: 100%; }
+#lesson-copy-error { margin: 0; color: var(--danger); }
+#lesson-copy-error:empty, #lesson-copy-notice:empty { display: none; }
+.teaching-classes-fields { display: grid; gap: 14px; }
+.teaching-classes-fields .form-group { margin: 0; }
+.teaching-classes-fields input, .teaching-classes-fields select { display: block; margin-top: 6px; }
+#teacher-classes-help { margin: 6px 0 0; color: var(--muted); font-size: .875rem; }
+#teacher-classes-status { margin: 12px 0 0; font-size: .9rem; font-weight: 800; }
+.teaching-classes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
 .logout-btn {
   width: 100%;
   color: #64748b;
@@ -539,6 +569,7 @@ tbody tr:hover {
   text-align: inherit;
   cursor: pointer;
 }
+[data-row-number] { color: var(--muted); }
 
 #classes-table-container th,
 #classes-table-container td,
@@ -640,7 +671,10 @@ th[aria-sort] .ranking-sort {
 #lesson-create-status a { display: inline-block; margin-left: 8px; }
 #lesson-import-preview { padding-left: 24px; overflow-wrap: anywhere; }
 .managed-lessons-section { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border); }
-.managed-lesson-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }
+.managed-lesson-groups { display: grid; gap: 10px; margin-top: 12px; }
+.managed-lesson-group { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
+.managed-lesson-group summary { padding: 12px 14px; border-radius: 12px; color: var(--primary-dark); font-weight: 800; cursor: pointer; }
+.managed-lesson-list { list-style: none; padding: 0 10px 10px; margin: 0; display: grid; gap: 10px; }
 .managed-lesson-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
 .managed-lesson-meta { display: flex; flex-direction: column; gap: 4px; min-width: 200px; flex: 1; overflow-wrap: anywhere; }
 .managed-lesson-title { font-weight: 800; color: var(--primary-dark); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -656,14 +690,13 @@ th[aria-sort] .ranking-sort {
 #student-edit-class[hidden], #student-edit-class-choice[hidden] { display: none; }
 #student-history-table th { white-space: nowrap; }
 #student-history-table td { overflow-wrap: anywhere; }
-#student-history-table td:nth-child(5), #student-history-table td:nth-child(6) { min-width: 115px; }
+#student-history-table td:nth-child(6), #student-history-table td:nth-child(7) { min-width: 115px; }
 .student-history-class { display: block; margin-top: 3px; color: var(--muted); font-size: .875rem; }
 @media (max-width: 680px) {
   #student-history-table-container { position: relative; border: 0; overflow: visible; }
   #student-history-table { display: block; min-width: 0; }
-  #student-history-table thead { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #student-history-table tbody { display: grid; gap: 12px; }
-  #student-history-table tr {
+  #student-history-table tbody tr {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 14px;
@@ -673,8 +706,8 @@ th[aria-sort] .ranking-sort {
   }
   #student-history-table td { display: block; padding: 0; border: 0; min-width: 0; }
   #student-history-table td[hidden] { display: none; }
-  #student-history-table td:nth-child(1) { grid-column: 1 / -1; font-weight: 800; }
-  #student-history-table td:nth-child(5), #student-history-table td:nth-child(6) { min-width: 0; }
+  #student-history-table td:nth-child(2) { font-weight: 800; }
+  #student-history-table td:nth-child(6), #student-history-table td:nth-child(7) { min-width: 0; }
   #student-history-table td[data-label]::before {
     content: attr(data-label);
     display: block;
@@ -708,8 +741,8 @@ th[aria-sort] .ranking-sort {
 #account-table { width: 100%; border-collapse: collapse; text-align: left; }
 #account-table th { padding: 12px 16px; background: #f0fdfa; font-size: .8rem; color: var(--muted); white-space: nowrap; }
 #account-table td { padding: 16px; vertical-align: top; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
-#account-table th:first-child { width: 22%; }
-#account-table th:nth-child(3) { width: 32%; }
+#account-table th:nth-child(2) { width: 22%; }
+#account-table th:nth-child(4) { width: 32%; }
 .account-name { display: block; font-weight: 700; }
 .account-username { display: block; color: var(--muted); font-size: .825rem; margin-top: 4px; }
 .account-class-tags { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -766,6 +799,9 @@ th[aria-sort] .ranking-sort {
 #school-manager { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
 #school-form { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
 #school-form .form-group { flex: 1 1 220px; margin: 0; }
+.school-level-field { border: 0; padding: 0; margin: 0; }
+.school-level-field legend { padding: 0; font-size: .9rem; font-weight: 800; }
+#school-level-options { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 #school-form label:not(.form-group) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; cursor: pointer; }
 #school-list { list-style: none; padding: 0; }
 #school-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
@@ -778,12 +814,23 @@ dialog .filter-item label { margin-bottom: 2px; }
   #account-fields .lesson-editor-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .account-table-container { position: relative; border: 0; overflow: visible; }
   #account-table, #account-list { display: block; }
-  #account-table thead { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #account-list { display: grid; gap: 12px; }
   #account-list tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; }
   #account-table td { display: block; border: 0; padding: 0; min-width: 0; }
-  #account-table td:first-child, #account-table td:nth-child(3) { grid-column: 1 / -1; }
+  #account-table td:nth-child(4) { grid-column: 1 / -1; }
   #account-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: .75rem; margin-bottom: 5px; }
   #account-table td:last-child { grid-column: 1 / -1; }
   #account-table td:last-child .btn { width: 100%; }
+}
+@media (max-width: 720px) {
+  #account-table thead, #account-table thead tr { display: flex; }
+  #account-table thead tr { flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  #account-table thead th { display: none; }
+  #account-table thead th:not(:first-child):not(:last-child) { display: block; width: auto; padding: 2px 8px; border-radius: 6px; }
+}
+@media (max-width: 680px) {
+  #student-history-table thead, #student-history-table thead tr { display: flex; }
+  #student-history-table thead tr { flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  #student-history-table thead th { display: none; }
+  #student-history-table thead th:not(:first-child):not([hidden]) { display: block; padding: 2px 8px; border-radius: 6px; }
 }

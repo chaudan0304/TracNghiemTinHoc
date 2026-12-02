@@ -26,6 +26,9 @@ test('new lessons validate grade, answers, and duplicates before insertion', () 
   assert.equal(lesson.id, 'lop-4-bai-tap-ve-ban-phim');
   assert.equal(lesson.timeLimitSeconds, 600);
   assert.equal(lesson.questions[0].correctIndex, 0);
+  const [high] = normalizeNewLessons([{ ...input, title: 'A'.repeat(120), grade: 12 }]);
+  assert.match(high.id, /^lop-12-/);
+  assert.equal(high.id.length, 64);
   assert.throws(() => normalizeNewLessons([input, input]), /trùng/);
   assert.throws(() => normalizeNewLessons([{ ...input, grade: 2 }]), /khối/i);
   assert.throws(() => normalizeNewLessons([{ ...input, questions: [{ ...input.questions[0], correctIndex: 4 }] }]), /đáp án/i);
@@ -86,6 +89,7 @@ test('lessons use the signed-in teacher name and ignore author fields in the req
     if (query.includes('FROM teacher_accounts')) {
       return [{ display_name: displayName, active: true, classes: [], session_version: version }];
     }
+    if (query.includes('FROM quiz_schools')) return values[0].map(id => ({ id }));
     if (query.includes('INSERT INTO quiz_lessons')) {
       stored = JSON.parse(values[0]);
       return stored.map(({ id }) => ({ id }));
@@ -166,7 +170,7 @@ test('custom lessons can be managed, edited, hidden from students, and deleted o
     if (query.includes('FROM teacher_accounts')) {
       return [{ active: true, session_version: '123e4567-e89b-42d3-a456-426614174023', classes: ['4A1'], school_id: 'school-a', display_name: 'Cô An', subject: 'Tin học' }];
     }
-    if (query.includes('SELECT id FROM quiz_schools')) return [{ id: values[0] }];
+    if (query.includes('FROM quiz_schools')) return values[0].map(id => ({ id }));
     if (query.includes('ORDER BY position')) {
       return [...store.values()].map(item => ({
         id: item.id, grade: item.grade, lessonTitle: item.lessonTitle,
@@ -323,13 +327,14 @@ test('Excel template round-trips rows from multiple lessons and reports an inval
   sheet.addRows([
     [4, 'Bàn phím', 10, 'Phím cách?', 'Space', 'Enter', 'Shift', 'Tab', 'A', ''],
     [3, 'Máy tính', 12, 'Thiết bị nghe âm thanh?', 'Loa', 'Chuột', 'Tủ', 'Ghế', 'Z', ''],
-    [4, 'Bàn phím', 10, 'Phím xuống dòng?', 'Space', 'Enter', 'Shift', 'Tab', 'b', 'Dùng Enter.']
+    [4, 'Bàn phím', 10, 'Phím xuống dòng?', 'Space', 'Enter', 'Shift', 'Tab', 'b', 'Dùng Enter.'],
+    [10, 'Kiểu dữ liệu', 15, 'Đâu là số nguyên?', '3', '3.5', 'A', 'B', 'A', '']
   ]);
   const selectedFile = async () => new File([await workbook.xlsx.writeBuffer()], 'bai-hoc.xlsx');
   await assert.rejects(readLessonWorkbook(await selectedFile()), /Dòng 3: Đáp án đúng/);
   sheet.getCell('I3').value = 'A';
   const lessons = await readLessonWorkbook(await selectedFile());
-  assert.deepEqual(lessons.map(lesson => [lesson.grade, lesson.minutes, lesson.questions.length]), [[4, 10, 2], [3, 12, 1]]);
+  assert.deepEqual(lessons.map(lesson => [lesson.grade, lesson.minutes, lesson.questions.length]), [[4, 10, 2], [3, 12, 1], [10, 15, 1]]);
   assert.deepEqual(lessons[0].questions.map(question => question.correctIndex), [0, 1]);
 });
 
@@ -412,8 +417,8 @@ test('custom lessons enforce school scoping on creation, listing, management, an
     if (query.includes('FROM teacher_accounts')) {
       return [{ active: true, session_version: version, school_id: 'school-a', additional_school_ids: additionalSchoolIds, classes: ['4A1'], display_name: 'Cô A' }];
     }
-    if (query.includes('SELECT id FROM quiz_schools')) {
-      return ['school-a', 'school-b', 'school-c'].includes(values[0]) ? [{ id: values[0] }] : [];
+    if (query.includes('FROM quiz_schools')) {
+      return ['school-a', 'school-b', 'school-c'].filter(id => values.flat().includes(id)).map(id => ({ id }));
     }
     if (query.includes('INSERT INTO quiz_lessons')) {
       const items = JSON.parse(values[0]);
@@ -526,7 +531,7 @@ test('custom lessons enforce school scoping on creation, listing, management, an
   assert.equal(badSubmit.body.error, 'SCHOOL_NOT_ALLOWED_FOR_LESSON');
 });
 
-test('multi-school teachers can publish lessons to multiple assigned schools and reuse titles across different schools', async t => {
+test('multi-school publishing, title reuse, and admin-only copying respect school scope', async t => {
   const settings = ['SESSION_SECRET', 'ADMIN_PASSWORD'];
   const previous = settings.map(name => process.env[name]);
   t.after(() => {
@@ -545,8 +550,15 @@ test('multi-school teachers can publish lessons to multiple assigned schools and
     if (query.includes('FROM teacher_accounts')) {
       return [{ active: true, session_version: version, school_id: 'school-a', additional_school_ids: ['school-b'], classes: ['4A1'], display_name: 'Cô Multi' }];
     }
-    if (query.includes('SELECT id FROM quiz_schools')) {
-      return ['school-a', 'school-b', 'school-c'].filter(id => values.flat().includes(id)).map(id => ({ id }));
+    if (query.includes('FROM quiz_schools')) {
+      const schools = [
+        { id: 'school-a', active: true, levels: ['primary'] },
+        { id: 'school-b', active: true, levels: ['primary'] },
+        { id: 'school-c', active: true, levels: ['primary'] },
+        { id: 'school-d', active: false, levels: ['primary'] },
+        { id: 'school-e', active: true, levels: ['middle'] }
+      ];
+      return schools.filter(school => values[0].includes(school.id));
     }
     if (query.includes('FROM quiz_lessons') && query.includes('WHERE id = ANY')) {
       const requested = values[0];
@@ -603,7 +615,10 @@ test('multi-school teachers can publish lessons to multiple assigned schools and
 
   const sharedAB = await send('POST', '/api/lessons', {
     schoolIds: ['school-a', 'school-b'],
-    lessons: [{ ...input, title: 'Bài chung 2 trường' }]
+    lessons: [{
+      ...input, title: 'Bài chung 2 trường',
+      questions: [{ ...input.questions[0], explanation: 'Phím dài nhất.', imageUrl: '/images/keyboard.png' }]
+    }]
   }, teacherHeaders);
   assert.equal(sharedAB.code, 201);
   const abId = sharedAB.body.ids[0];
@@ -645,6 +660,43 @@ test('multi-school teachers can publish lessons to multiple assigned schools and
     lessons: [{ ...input, title: 'Kiểm tra giữa kì' }]
   }, teacherHeaders);
   assert.equal(duplicateSameSchool.code, 409);
+
+  const copyRequest = {
+    action: 'copy', sourceId: abId, schoolId: 'school-c', title: 'Bài sao chép cho trường C'
+  };
+  const source = structuredClone(stored.get(abId));
+  assert.equal((await send('POST', '/api/lessons', copyRequest)).code, 401);
+  assert.equal((await send('POST', '/api/lessons', copyRequest, teacherHeaders)).code, 403);
+  for (const schoolId of ['school-a', 'school-b', 'school-d', 'school-e', 'school-missing', null]) {
+    assert.equal((await send('POST', '/api/lessons', { ...copyRequest, schoolId }, adminHeaders)).code, 400);
+  }
+  assert.equal((await send('POST', '/api/lessons', { ...copyRequest, sourceId: 'missing' }, adminHeaders)).code, 404);
+  assert.equal((await send('POST', '/api/lessons', { ...copyRequest, title: '   ' }, adminHeaders)).code, 400);
+
+  const copied = await send('POST', '/api/lessons', copyRequest, adminHeaders);
+  assert.equal(copied.code, 201);
+  assert.notEqual(copied.body.id, abId);
+  const copy = stored.get(copied.body.id);
+  assert.deepEqual(stored.get(abId), source);
+  assert.equal(copy.schoolId, 'school-c');
+  assert.equal(copy.schoolIds, undefined);
+  assert.equal(copy.lessonTitle, copyRequest.title);
+  assert.equal(copy.authorUsername, 'admin');
+  assert.equal(copy.grade, source.grade);
+  assert.equal(copy.timeLimitSeconds, source.timeLimitSeconds);
+  assert.equal(copy.pointsPerQuestion, source.pointsPerQuestion);
+  assert.deepEqual(copy.questions, source.questions);
+  const publicA = await send('GET', '/api/lessons?schoolId=school-a');
+  const publicC = await send('GET', '/api/lessons?schoolId=school-c');
+  assert.equal(publicA.body.lessons.some(item => item.id === copy.id), false);
+  assert.equal(publicC.body.lessons.some(item => item.id === copy.id), true);
+  assert.equal(publicC.body.lessons.some(item => item.id === abId), false);
+
+  assert.equal((await send('PUT', '/api/lessons', { action: 'toggle-hidden', id: abId, hidden: true }, adminHeaders)).code, 200);
+  const hiddenCopy = await send('POST', '/api/lessons', { ...copyRequest, title: 'Bản sao của bài đang ẩn' }, adminHeaders);
+  assert.equal(hiddenCopy.code, 201);
+  assert.equal(stored.get(hiddenCopy.body.id).hidden, true);
+  assert.equal((await send('PUT', '/api/lessons', { action: 'toggle-hidden', id: abId, hidden: false }, adminHeaders)).code, 200);
 
   // Submit rejects school-c on sharedAB lesson
   const submitHandler = createSubmitHandler(() => sql, async () => {});

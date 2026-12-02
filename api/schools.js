@@ -7,7 +7,7 @@ export function createSchoolsHandler(getDatabase = database) {
     try {
       const sql = getDatabase();
       await ensureSchoolsOnce(sql);
-      const schools = await sql`SELECT id, name FROM quiz_schools WHERE active = true ORDER BY name, id`;
+      const schools = await sql`SELECT id, name, levels FROM quiz_schools WHERE active = true ORDER BY name, id`;
       return json(response, 200, { schools });
     } catch {
       return json(response, 503, { error: 'STORAGE_NOT_CONFIGURED' });

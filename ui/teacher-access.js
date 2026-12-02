@@ -1,9 +1,12 @@
+import { createTableSorter } from './table-sort.js';
+
 const byId = id => document.getElementById(id);
 
-export function initializeTeacherAccounts(api) {
+export function initializeTeacherAccounts(api, collator) {
   const form = byId('account-form');
   const fields = byId('account-fields');
   const list = byId('account-list');
+  const sorter = createTableSorter(list, collator, 'name', 1, ['name', 'subject', 'classes', 'school']);
   const status = byId('account-status');
   const password = form.elements.namedItem('password');
   const username = form.elements.namedItem('username');
@@ -130,6 +133,7 @@ export function initializeTeacherAccounts(api) {
           row.append(element);
           return element;
         };
+        cell('STT').setAttribute('data-row-number', '');
         const identity = cell('');
         const name = document.createElement('strong');
         name.className = 'account-name';
@@ -217,8 +221,17 @@ export function initializeTeacherAccounts(api) {
           subject.focus();
         });
         cell('').append(edit);
+        sorter.add(row, {
+          name: name.textContent,
+          subject: account.subject || null,
+          classes: entriesWithClasses.map(entry => entry.classes.join(', ')).join(', ') || null,
+          school: schoolEntries[0].name,
+          permission: Number(Boolean(account.canEditStudents)),
+          status: Number(Boolean(account.active))
+        }, list.rows.length);
         list.append(row);
       }
+      sorter.apply();
       status.textContent = message || (data.accounts.length ? '' : 'Chưa có tài khoản giáo viên.');
     } catch (error) {
       status.textContent = message ? `${message} Chưa tải được danh sách.` : error.message;

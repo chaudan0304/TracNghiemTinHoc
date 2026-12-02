@@ -1,6 +1,8 @@
 import {
   LESSON_LIMITS, normalizeLessonUpdate, normalizeNewLessons, normalizeQuestionImageUrl
 } from '../lib/lesson-input.js';
+import { gradeSupported, schoolSupportsGrade } from '../lib/education.js';
+import { fillGradeSelect } from './grade-controls.js';
 import {
   clearLessonDraft, hasMeaningfulLessonDraft, loadLessonDraft, saveLessonDraft
 } from './lesson-draft.js';
@@ -81,6 +83,8 @@ function readQuestionCard(card) {
 export function initializeLessonEditor(actions) {
   const byId = id => document.getElementById(id);
   const manual = byId('lesson-manual');
+  const gradeSelect = manual.elements.namedItem('grade');
+  fillGradeSelect(gradeSelect);
   const excel = byId('lesson-excel');
   const questions = byId('lesson-manual-questions');
   const add = byId('lesson-add-question');
@@ -103,6 +107,19 @@ export function initializeLessonEditor(actions) {
   const managedList = byId('managed-lessons-list');
   const managedStatus = byId('managed-lessons-status');
   const managedRefresh = byId('managed-lessons-refresh');
+  const copyDialog = byId('lesson-copy-dialog');
+  const copyForm = byId('lesson-copy-form');
+  const copySource = byId('lesson-copy-source');
+  const copySchool = byId('lesson-copy-school');
+  const copyTitle = byId('lesson-copy-title');
+  const copyError = byId('lesson-copy-error');
+  const copyNotice = byId('lesson-copy-notice');
+  const copySubmit = byId('lesson-copy-submit');
+  const copyCancel = byId('lesson-copy-cancel');
+  const supportsCopyModal = typeof copyDialog.showModal === 'function';
+  let copyLesson = null;
+  let copyTrigger = null;
+  let suggestedCopyTitle = '';
   let imported = null;
   let editingLesson = null;
   let fileReadId = 0;
@@ -122,14 +139,90 @@ export function initializeLessonEditor(actions) {
     return school ? school.name + (school.active ? '' : ' (đã ẩn)') : id;
   }
 
+  function openCopyDialog(lesson, schools, button) {
+    if (saving || !copyDialog.hidden) return;
+    copyLesson = lesson;
+    copyTrigger = button;
+    copySource.textContent = `Khối ${lesson.grade} · ${lesson.lessonTitle}${lesson.hidden ? ' · Bài đang ẩn' : ''}`;
+    copySchool.replaceChildren(new Option('Chọn trường', ''), ...schools.map(school => new Option(school.name, school.id)));
+    copyTitle.value = '';
+    suggestedCopyTitle = '';
+    copyNotice.textContent = '';
+    copyError.textContent = '';
+    copyDialog.hidden = false;
+    if (supportsCopyModal) copyDialog.showModal();
+    else {
+      copyDialog.classList.add('is-inline');
+      copyDialog.setAttribute('open', '');
+    }
+    copySchool.focus();
+  }
+
+  function closeCopyDialog() {
+    if (supportsCopyModal) copyDialog.close();
+    else copyDialog.removeAttribute('open');
+    copyDialog.hidden = true;
+    copyLesson = null;
+    copyTrigger?.focus();
+    copyTrigger = null;
+  }
+
+  copyCancel.addEventListener('click', closeCopyDialog);
+  copyDialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!copySubmit.disabled) closeCopyDialog();
+  });
+  copySchool.addEventListener('change', () => {
+    if (!copyLesson || !copySchool.value) return;
+    const schoolName = copySchool.selectedOptions[0].textContent;
+    const suffix = ` (bản sao - ${schoolName.slice(0, 70)})`;
+    const title = copyLesson.lessonTitle.slice(0, copyTitle.maxLength - suffix.length).trim() + suffix;
+    if (!copyTitle.value || copyTitle.value === suggestedCopyTitle) copyTitle.value = title;
+    suggestedCopyTitle = title;
+  });
+
+  copyForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!copyLesson || saving || actions.getScope?.()?.role !== 'admin') return;
+    const payload = { sourceId: copyLesson.id, schoolId: copySchool.value, title: copyTitle.value.trim() };
+    const schoolName = copySchool.selectedOptions[0].textContent;
+    const fields = [copySchool, copyTitle, copySubmit, copyCancel];
+    saving = true;
+    copyError.textContent = '';
+    fields.forEach(field => { field.disabled = true; });
+    try {
+      await actions.copy(payload);
+    } catch (error) {
+      copyError.textContent = error.message;
+      return;
+    } finally {
+      saving = false;
+      fields.forEach(field => { field.disabled = false; });
+    }
+    closeCopyDialog();
+    copyNotice.textContent = `Đã sao chép “${payload.title}” sang ${schoolName}.`;
+    copyNotice.focus();
+    await Promise.all([refreshManaged(), actions.refresh().catch(() => {
+      copyNotice.textContent += ' Bấm Tải lại nếu danh sách chưa cập nhật.';
+    })]);
+  });
+
+  function availableSchoolIds(scope) {
+    const schools = scope?.schools || [];
+    const allowed = scope?.role === 'admin' ? schools.map(school => school.id) : (scope?.publicationSchoolIds || []);
+    const grades = manual.hidden ? (imported || []).map(lesson => lesson.grade) : [Number(gradeSelect.value)];
+    const retained = editingLesson && editingLesson.grade === Number(gradeSelect.value) ? lessonSchoolsOf(editingLesson) : [];
+    return allowed.filter(id => retained.includes(id) ||
+      grades.every(grade => schoolSupportsGrade(schools.find(school => school.id === id), grade)));
+  }
+
   function selectedScopeState() {
     if (!scopeSelect) return { isGlobal: true, schoolIds: [] };
     const val = scopeSelect.value;
     if (val === '') return { isGlobal: true, schoolIds: [] };
     const scope = actions.getScope ? actions.getScope() : null;
     if (val === 'ALL_ALLOWED') {
-      const allowed = scope?.publicationSchoolIds || (scope?.schoolId ? [scope.schoolId] : []);
-      return { isGlobal: false, schoolIds: [...allowed] };
+      return { isGlobal: false, schoolIds: availableSchoolIds(scope) };
     }
     if (val === 'CUSTOM') {
       const picked = scopeMulti
@@ -201,6 +294,7 @@ export function initializeLessonEditor(actions) {
     manualMode.setAttribute('aria-pressed', String(!isExcel));
     excelMode.setAttribute('aria-pressed', String(isExcel));
     setStatus('');
+    syncScopeOptions();
     if (!isExcel) refreshDraftBanner();
   }
   manualMode.addEventListener('click', () => showMode(false));
@@ -366,9 +460,7 @@ export function initializeLessonEditor(actions) {
     if (!scopeSelect) return;
     const scope = actions.getScope ? actions.getScope() : null;
     const isAdmin = scope?.role === 'admin';
-    const available = isAdmin
-      ? (scope?.schools || []).map(item => item.id)
-      : (scope?.publicationSchoolIds || (scope?.schoolId ? [scope.schoolId] : []));
+    const available = availableSchoolIds(scope);
     const lockedIds = !isAdmin && editingLesson ? lessonSchoolsOf(editingLesson) : [];
     const currentState = selectedScopeState();
 
@@ -413,7 +505,9 @@ export function initializeLessonEditor(actions) {
       scopeSelect.disabled = Boolean(editingLesson?.systemLesson);
     } else {
       if (available.length >= 2) {
-        scopeSelect.add(new Option(`Tất cả trường được cấp quyền (${available.length} trường)`, 'ALL_ALLOWED'));
+        scopeSelect.add(new Option(`Tất cả trường phù hợp (${available.length} trường)`, 'ALL_ALLOWED'));
+      } else if (!available.length) {
+        scopeSelect.add(new Option('Chưa có trường phù hợp với khối đã chọn', ''));
       }
       for (const id of available) {
         if (editingLesson && lockedIds.length && !(lockedIds.length === 1 && lockedIds[0] === id)) continue;
@@ -493,9 +587,7 @@ export function initializeLessonEditor(actions) {
   scopeSelect?.addEventListener('change', () => {
     const scope = actions.getScope ? actions.getScope() : null;
     const isAdmin = scope?.role === 'admin';
-    const available = isAdmin
-      ? (scope?.schools || []).map(item => item.id)
-      : (scope?.publicationSchoolIds || (scope?.schoolId ? [scope.schoolId] : []));
+    const available = availableSchoolIds(scope);
     const lockedIds = !isAdmin && editingLesson ? lessonSchoolsOf(editingLesson) : [];
     if (scopeMulti && scopeSelect.value === 'CUSTOM') {
       const anyChecked = scopeMulti.querySelector('input[type="checkbox"]:checked');
@@ -515,7 +607,7 @@ export function initializeLessonEditor(actions) {
     }
     editingLesson = draft.editingMeta || (draft.editingId ? { id: draft.editingId, lessonTitle: draft.title } : null);
     manual.elements.namedItem('title').value = draft.title || '';
-    manual.elements.namedItem('grade').value = String([3, 4, 5].includes(Number(draft.grade)) ? draft.grade : 3);
+    manual.elements.namedItem('grade').value = String(gradeSupported(Number(draft.grade)) ? draft.grade : 3);
     manual.elements.namedItem('minutes').value = String(Number(draft.minutes) > 0 ? draft.minutes : 15);
     const preferred = Array.isArray(draft.schoolIds) && draft.schoolIds.length ? draft.schoolIds : (draft.schoolId ?? '');
     syncScopeOptions(preferred);
@@ -556,13 +648,21 @@ export function initializeLessonEditor(actions) {
     try {
       const data = await actions.listManaged();
       const editable = (data.lessons || []).filter(item => item.editable);
-      managedList.replaceChildren();
       if (!editable.length) {
+        managedList.replaceChildren();
         managedStatus.textContent = 'Bạn chưa có bài học nào có thể chỉnh sửa.';
         return;
       }
-      managedStatus.textContent = `Có ${editable.length} bài học có thể chỉnh sửa.`;
+      const openGrades = new Set([...managedList.querySelectorAll('details[open]')].map(group => group.dataset.grade));
+      const scope = actions.getScope?.();
+      const listsByGrade = new Map();
       for (const lesson of editable) {
+        const grade = Number(lesson.grade);
+        if (!listsByGrade.has(grade)) {
+          const list = document.createElement('ul');
+          list.className = 'managed-lesson-list';
+          listsByGrade.set(grade, list);
+        }
         const item = document.createElement('li');
         item.className = 'managed-lesson-item';
         const meta = document.createElement('div');
@@ -570,7 +670,7 @@ export function initializeLessonEditor(actions) {
         const titleRow = document.createElement('div');
         titleRow.className = 'managed-lesson-title';
         const titleText = document.createElement('span');
-        titleText.textContent = `Lớp ${lesson.grade} · ${lesson.lessonTitle}`;
+        titleText.textContent = lesson.lessonTitle;
         titleRow.append(titleText);
         if (lesson.hidden) {
           const badge = document.createElement('span');
@@ -580,7 +680,6 @@ export function initializeLessonEditor(actions) {
         }
         const lessonSchools = lessonSchoolsOf(lesson);
         if (lessonSchools.length) {
-          const scope = actions.getScope ? actions.getScope() : null;
           const schoolBadge = document.createElement('span');
           schoolBadge.className = 'managed-lesson-badge';
           if (lessonSchools.length === 1) {
@@ -613,6 +712,22 @@ export function initializeLessonEditor(actions) {
         editBtn.textContent = 'Sửa';
         editBtn.addEventListener('click', () => startEdit(lesson.id));
         controls.append(editBtn);
+
+        if (scope?.role === 'admin' && actions.copy && lessonSchools.length) {
+          const copySchools = scope.schools.filter(school => (
+            school.active && !lessonSchools.includes(school.id) && schoolSupportsGrade(school, grade)
+          ));
+          if (copySchools.length) {
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'btn btn-secondary';
+            copyBtn.textContent = 'Sao chép';
+            copyBtn.setAttribute('aria-haspopup', 'dialog');
+            copyBtn.setAttribute('aria-controls', copyDialog.id);
+            copyBtn.addEventListener('click', () => openCopyDialog(lesson, copySchools, copyBtn));
+            controls.append(copyBtn);
+          }
+        }
 
         if (!lesson.systemLesson) {
           const hideBtn = document.createElement('button');
@@ -659,8 +774,22 @@ export function initializeLessonEditor(actions) {
           controls.append(hideBtn, delBtn);
         }
         item.append(meta, controls);
-        managedList.append(item);
+        listsByGrade.get(grade).append(item);
       }
+      const grades = [...listsByGrade.keys()].sort((firstGrade, secondGrade) => firstGrade - secondGrade);
+      const groups = grades.map(grade => {
+        const list = listsByGrade.get(grade);
+        const group = document.createElement('details');
+        group.className = 'managed-lesson-group';
+        group.dataset.grade = String(grade);
+        group.open = openGrades.has(group.dataset.grade);
+        const summary = document.createElement('summary');
+        summary.textContent = `Khối ${grade} · ${list.children.length} bài học`;
+        group.append(summary, list);
+        return group;
+      });
+      managedList.replaceChildren(...groups);
+      managedStatus.textContent = `Có ${editable.length} bài học có thể chỉnh sửa.`;
     } catch (error) {
       managedStatus.textContent = error.message;
     } finally {
@@ -785,6 +914,7 @@ export function initializeLessonEditor(actions) {
     };
     publish([input], manual, () => resetManualForm(true));
   });
+  gradeSelect.addEventListener('change', () => syncScopeOptions());
 
   templateButton.addEventListener('click', async () => {
     templateButton.disabled = true;
@@ -816,6 +946,7 @@ export function initializeLessonEditor(actions) {
       const lessons = await tools.readLessonWorkbook(selected);
       if (readId !== fileReadId) return;
       imported = lessons;
+      syncScopeOptions();
       for (const lesson of lessons) {
         const row = document.createElement('li');
         row.textContent = `Lớp ${lesson.grade} · ${lesson.title} · ${lesson.questions.length} câu · ${lesson.minutes} phút`;

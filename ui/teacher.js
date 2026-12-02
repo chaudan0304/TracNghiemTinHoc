@@ -1,5 +1,7 @@
 import './compat.js';
 import { currentAcademicYear } from '../lib/academic-year.js';
+import { classGrade, GRADES, gradeFilterValid, SCHOOL_LEVELS, schoolSupportsGrade } from '../lib/education.js';
+import { fillGradeSelect } from './grade-controls.js';
 import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/score-levels.js';
     import { csvCell } from '../lib/csv.js';
     import { initializeLessonEditor } from './lesson-editor.js';
@@ -25,6 +27,16 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     const personalName = personalForm.elements.namedItem('displayName');
     const personalSubject = personalForm.elements.namedItem('subject');
     const passwordFields = document.getElementById('teacher-password-fields');
+    const classesEdit = document.getElementById('teacher-classes-edit');
+    const classesAccountEdit = document.getElementById('teacher-classes-account-edit');
+    const classesDialog = document.getElementById('teacher-classes-dialog');
+    const classesForm = document.getElementById('teacher-classes-form');
+    const classesSchool = classesForm.elements.namedItem('schoolId');
+    const classesInput = classesForm.elements.namedItem('classes');
+    const classesCancel = document.getElementById('teacher-classes-cancel');
+    const classesSave = document.getElementById('teacher-classes-save');
+    const classesStatus = document.getElementById('teacher-classes-status');
+    const supportsClassesModal = typeof classesDialog.showModal === 'function';
 
     // Tab buttons & Views
     const tabLessonsBtn = document.getElementById('tab-lessons-btn');
@@ -70,6 +82,8 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     const classFilter = document.getElementById('class-filter');
     const searchInput = document.getElementById('search-input');
     const academicYearSelect = document.getElementById('result-academic-year');
+    const resultLevelField = document.getElementById('result-level-field');
+    const resultLevel = document.getElementById('result-level');
     const refreshBtn = document.getElementById('refresh-btn');
     const exportBtn = document.getElementById('export-btn');
     const loadMoreBtn = document.getElementById('load-more-btn');
@@ -166,6 +180,11 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     let offset = 0;
     let statsRequestId = 0;
     let searchTimer;
+    const RESULTS_PAGE_SIZE = 100;
+    const RESULTS_CHECK_INTERVAL_MS = 15_000;
+    let resultsCheckTimer;
+    let checkingResults = false;
+    let loadedResultFilters = null;
 
     // Ranking State
     let currentTab = 'lessons';
@@ -185,8 +204,10 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     let rankingGradeTotalsBySchool = null;
     let isRankingLoaded = false;
     let rankingSearchTimer;
+    let dashboardScopeVersion = 0;
 
     async function api(url, options = {}) {
+      const scopeVersion = dashboardScopeVersion;
       const schoolId = teacherIdentity ? schoolManagement.id : '';
       const academicYear = teacherIdentity ? academicYearSelect.value : '';
       let schoolScoped = false;
@@ -225,15 +246,21 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       });
       const data = await res.json().catch(() => ({}));
       if (schoolScoped && schoolId !== schoolManagement.id) throw new Error('Trường đang xem đã thay đổi. Hãy tải lại bảng.');
+      if (schoolScoped && (!options.method || options.method === 'GET') && scopeVersion !== dashboardScopeVersion) {
+        throw new Error('Phạm vi xem kết quả đã thay đổi. Hãy tải lại bảng.');
+      }
       if (yearScoped && academicYear !== academicYearSelect.value) throw new Error('Năm học đang xem đã thay đổi. Hãy tải lại bảng.');
       if (!res.ok) {
         const errorMap = {
           INVALID_SCHOOL: 'Hãy kiểm tra trường học và tên trường (tối đa 180 ký tự).',
+          INVALID_SCHOOL_LEVELS: 'Hãy chọn ít nhất một cấp học cho trường.',
+          INVALID_CLASS_LEVEL: 'Có lớp thuộc khối ngoài cấp học của trường. Hãy kiểm tra danh sách lớp.',
           INVALID_ACADEMIC_YEAR: 'Năm học đã chọn không hợp lệ.',
           SCHOOL_NOT_FOUND: 'Không tìm thấy trường học. Hãy tải lại danh sách.',
           SCHOOL_ALREADY_EXISTS: 'Tên trường đã có trong danh sách. Hãy chọn Sửa để cập nhật.',
           INVALID_PASSWORD: 'Tên đăng nhập hoặc mật khẩu chưa đúng, hoặc tài khoản đã bị khóa.',
           INVALID_PROFILE: 'Kiểm tra tên hiển thị và môn dạy trước khi lưu.',
+          INVALID_TEACHING_CLASSES: 'Nhập tối đa 80 lớp, mỗi tên lớp tối đa 30 ký tự.',
           INVALID_CURRENT_PASSWORD: 'Mật khẩu hiện tại chưa đúng.',
           FORBIDDEN: 'Tài khoản của thầy/cô không có quyền thực hiện thao tác này.',
           INVALID_TEACHER_ACCOUNT: 'Kiểm tra tên đăng nhập, tên hiển thị, môn dạy và lớp phụ trách. Tên đăng nhập dùng 3–40 ký tự chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.',
@@ -274,6 +301,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     function switchTab(tab) {
       if ((tab === 'accounts' || tab === 'history') && teacherIdentity?.role !== 'admin') return;
       if (canEditStudentInfo() && !editingMode && (tab === 'create' || tab === 'accounts')) return;
+      const previousTab = currentTab;
       currentTab = tab;
       for (const entry of [
         { name: 'lessons', button: tabLessonsBtn, view: viewLessons },
@@ -285,6 +313,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         entry.button.classList.toggle('active', entry.name === tab);
         entry.view.hidden = entry.name !== tab;
       }
+      if (previousTab !== tab) scheduleResultsCheck(0);
       if (tab === 'ranking' && !isRankingLoaded) fetchRankingData();
       if (tab === 'create') {
         loadManagedLessons.refreshDraftBanner?.();
@@ -312,9 +341,10 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       editModeBtn.setAttribute('aria-pressed', String(editingMode));
       if (viewMode && (currentTab === 'create' || currentTab === 'accounts')) switchTab('lessons');
     }
-    const loadTeacherAccounts = initializeTeacherAccounts(api);
+    const loadTeacherAccounts = initializeTeacherAccounts(api, tableSortCollator);
     async function loadAcademicYears(preservePrevious = false) {
       const schoolId = schoolManagement.id;
+      const scopeVersion = dashboardScopeVersion;
       const previous = preservePrevious ? academicYearSelect.value : '';
       const fallback = currentAcademicYear();
       let currentYear = fallback;
@@ -326,7 +356,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       } catch {
         years = [];
       }
-      if (schoolId !== schoolManagement.id) return;
+      if (scopeVersion !== dashboardScopeVersion || schoolId !== schoolManagement.id) return;
       academicYearSelect.replaceChildren();
       const countMap = new Map(years.map(item => [item.academic_year, Number(item.attempt_count) || 0]));
       const orderedYears = Array.from(new Set([currentYear, ...years.map(item => item.academic_year)]))
@@ -350,7 +380,9 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     }
 
     function resetDashboardResultsState() {
+      dashboardScopeVersion++;
       isRankingLoaded = false;
+      studentRankingRequest++;
       studentRankingLoaded = false;
       studentRankingOffset = 0;
       studentRankingTotal = 0;
@@ -360,9 +392,15 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       rawClassRankings = [];
       rawStudentRankings = [];
       allRows = [];
+      loadedResultFilters = null;
       currentLessonData = null;
       resultsRequestId++;
       statsRequestId++;
+      studentScoreSummary.hidden = rankingStudentsMoreBtn.hidden = loadMoreBtn.hidden = true;
+      for (const id of ['stat-total', 'stat-avg', 'stat-max']) document.getElementById(id).textContent = '0';
+      document.getElementById('stat-good-ratio').textContent = '0%';
+      rankStatClasses.textContent = rankStatStudents.textContent = '0';
+      rankStatTopClass.textContent = '—';
       for (const container of [rowsEl, classesRankingRows, studentsRankingRows, questionStatsList]) container.replaceChildren();
       for (const dialog of [editDialog, mergeDialog, attemptsDialog, attemptDetailDialog, gradebookDialog]) {
         if (dialog?.open) dialog.close();
@@ -370,19 +408,44 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       updateClassFilterOptions([]);
     }
 
-    const schoolManagement = initializeSchools(api, async () => {
-      const schoolId = schoolManagement.id;
+    const schoolManagement = initializeSchools(api, refreshSchoolResults);
+
+    function updateResultGradeOptions() {
+      const ids = schoolManagement.isAll ? schoolManagement.allowedIds : [schoolManagement.id];
+      const schools = schoolManagement.list.filter(school => ids.includes(school.id));
+      const available = SCHOOL_LEVELS.filter(level => schools.some(school => schoolSupportsGrade(school, level.grades[0])));
+      const current = resultLevel.value;
+      resultLevel.replaceChildren(new Option('Tất cả các cấp', ''),
+        ...available.map(level => new Option(level.label, level.id)));
+      if (available.some(level => level.id === current)) resultLevel.value = current;
+      resultLevelField.hidden = available.length < 2;
+      const levels = available.filter(level => !resultLevel.value || level.id === resultLevel.value);
+      fillGradeSelect(lessonGrade, { schools, levels });
+      fillGradeSelect(rankingGradeFilter, { schools, levels, allLabel: 'Tất cả các khối' });
+      fillGradeSelect(gradebookGrade, { schools, levels });
+    }
+    resultLevel.addEventListener('change', refreshSchoolResults);
+    document.addEventListener('schools-updated', refreshSchoolResults);
+
+    async function refreshSchoolResults() {
       renderAccount(teacherIdentity);
+      updateResultGradeOptions();
       loadManagedLessons.syncScopeOptions?.(null);
       resetDashboardResultsState();
+      const scopeVersion = dashboardScopeVersion;
       await loadAcademicYears(true);
-      if (schoolId !== schoolManagement.id) return;
-      await loadLessonList();
-      if (schoolId !== schoolManagement.id) return;
-      fetchResults(true);
+      if (scopeVersion !== dashboardScopeVersion) return;
+      try {
+        await loadLessonList();
+        if (scopeVersion !== dashboardScopeVersion) return;
+        fetchResults(true);
+      } catch (error) {
+        if (scopeVersion !== dashboardScopeVersion) return;
+        tableStatus.textContent = error.message;
+      }
       if (currentTab === 'ranking') fetchRankingData();
       if (currentTab === 'history') loadStudentHistory();
-    });
+    }
 
     function classesForSchool(schoolId, identity = teacherIdentity) {
       return identity?.classesBySchool?.[schoolId] || (schoolId === identity?.schoolId ? identity?.classes : null) || [];
@@ -410,14 +473,20 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       fetchResults(true);
       if (currentTab === 'ranking') fetchRankingData();
     });
-    const loadStudentHistory = initializeStudentHistory(api, schoolManagement);
+    const loadStudentHistory = initializeStudentHistory(api, schoolManagement, tableSortCollator);
 
     /* ========================================================
        RANKING & PROGRESS LOGIC
        ======================================================== */
     function getGrade(className) {
-      const match = String(className || '').match(/^[^\d]*([345])/);
-      return match ? match[1] : null;
+      const grade = classGrade(className);
+      return grade ? String(grade) : null;
+    }
+
+    function inRankingGrade(className, selectedGrade) {
+      const grade = getGrade(className);
+      const level = SCHOOL_LEVELS.find(item => item.id === resultLevel.value);
+      return (!level || level.grades.includes(Number(grade))) && (selectedGrade === 'ALL' || grade === selectedGrade);
     }
 
     function getTotalLessons(className, schoolId = null) {
@@ -459,23 +528,23 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     modeStudentsBtn.addEventListener('click', () => switchRankingMode('students'));
 
     function updateRankingSummaryCards(selectedGrade) {
-      const classesInScope = rawClassRankings.filter(c => selectedGrade === 'ALL' || getGrade(c.class_name) === selectedGrade);
+      const classesInScope = rawClassRankings.filter(c => inRankingGrade(c.class_name, selectedGrade));
       const lessonsEl = document.getElementById('rank-stat-lessons');
+      const level = SCHOOL_LEVELS.find(item => item.id === resultLevel.value);
+      const gradeKeys = selectedGrade === 'ALL' ? (level?.grades || ['all']) : [selectedGrade];
+      const totalLessons = totals => gradeKeys.reduce((sum, key) => sum + (totals?.[key] ?? 0), 0);
       if (schoolManagement.isAll && rankingGradeTotalsBySchool) {
-        const gradeKey = selectedGrade === 'ALL' ? 'all' : selectedGrade;
         const counts = schoolManagement.allowedIds
-          .map(id => rankingGradeTotalsBySchool[id]?.[gradeKey] ?? rankingGlobalGradeTotals?.[gradeKey])
-          .filter(value => typeof value === 'number');
+          .map(id => totalLessons(rankingGradeTotalsBySchool[id] ?? rankingGlobalGradeTotals));
         if (counts.length) {
           const min = Math.min(...counts);
           const max = Math.max(...counts);
           lessonsEl.textContent = min === max ? `${min} bài` : `${min}–${max} bài`;
         } else {
-          lessonsEl.textContent = `${rankingGradeTotals[gradeKey] ?? 0} bài`;
+          lessonsEl.textContent = `${totalLessons(rankingGradeTotals)} bài`;
         }
       } else {
-        const totalForGrade = selectedGrade === 'ALL' ? rankingGradeTotals.all : rankingGradeTotals[selectedGrade];
-        lessonsEl.textContent = `${totalForGrade ?? 0} bài`;
+        lessonsEl.textContent = `${totalLessons(rankingGradeTotals)} bài`;
       }
       rankStatClasses.textContent = classesInScope.length;
       const totalStudents = classesInScope.reduce((sum, c) => sum + (Number(c.student_count) || 0), 0);
@@ -502,6 +571,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     }
 
     async function fetchRankingData() {
+      const scopeVersion = dashboardScopeVersion;
       try {
         rankingStatus.textContent = 'Đang tải bảng xếp hạng và tiến độ các lớp...';
         const data = await api('/api/teacher?type=ranking');
@@ -529,7 +599,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           tableSortCollator.compare(a.class_name, b.class_name) ||
           tableSortCollator.compare(schoolManagement.label(a.school_id), schoolManagement.label(b.school_id))
         ));
-        for (const c of sortedClasses) {
+        for (const c of sortedClasses.filter(item => inRankingGrade(item.class_name, 'ALL'))) {
           const opt = document.createElement('option');
           opt.value = encodeScopedClass(c.school_id, c.class_name);
           const g = getGrade(c.class_name);
@@ -547,6 +617,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           fetchStudentRankingData();
         }
       } catch (err) {
+        if (scopeVersion !== dashboardScopeVersion) return;
         rankingStatus.textContent = 'Không thể tải bảng xếp hạng: ' + err.message;
         if (err.message.includes('đăng nhập lại') || err.message.includes('hết hạn')) {
           showLogin();
@@ -577,6 +648,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           offset: String(studentRankingOffset),
           limit: String(STUDENT_PAGE_SIZE),
           grade: rankingGradeFilter.value,
+          level: resultLevel.value,
           className: parsedClass.className,
           search: rankingSearchInput.value.trim()
         });
@@ -624,15 +696,45 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       return `<span class="rank-badge rank-normal">#${idx + 1}</span>`;
     }
 
-    const classTableSort = createTableSorter(classesRankingRows, tableSortCollator, 'rank', 1, ['rank', 'class', 'school', 'grade']);
-    const resultTableSort = createTableSorter(rowsEl, tableSortCollator, 'index', 1, ['index', 'name', 'class', 'school', 'duration']);
+    const classTableSort = createTableSorter(
+      classesRankingRows, tableSortCollator, 'good', -1, ['class', 'school', 'grade'], renderClassesTable
+    );
+    const resultTableSort = createTableSorter(rowsEl, tableSortCollator, 'submitted', -1, ['name', 'class', 'school', 'duration']);
     const attemptTableSort = createTableSorter(attemptsRows, tableSortCollator, 'submitted', -1, ['lesson', 'duration']);
     const studentTableSort = createTableSorter(
-      studentsRankingRows, tableSortCollator, 'rank', 1, ['rank', 'student_name', 'class_name', 'school_name', 'avg_time_seconds'], renderStudentsTable
+      studentsRankingRows, tableSortCollator, 'avg_score', -1, ['student_name', 'class_name', 'school_name', 'avg_time_seconds'], renderStudentsTable
     );
 
     function durationSortValue(seconds) {
       return seconds == null ? null : Number(seconds);
+    }
+
+    function getSortedClassRows(selectedGrade) {
+      const showSchool = schoolManagement.isAll;
+      const classes = rawClassRankings.filter(c => inRankingGrade(c.class_name, selectedGrade));
+      classes.sort((first, second) => tableSortCollator.compare(first.class_name, second.class_name) ||
+        tableSortCollator.compare(first.school_id || '', second.school_id || ''));
+      const rows = classes.map((entry, position) => {
+        const grade = getGrade(entry.class_name);
+        const totalLessons = getTotalLessons(entry.class_name, entry.school_id);
+        const schoolName = showSchool ? schoolManagement.label(entry.school_id) : '';
+        const good = entry.total_attempts > 0 ? entry.good_count / entry.total_attempts : 0;
+        return {
+          entry, grade, totalLessons, schoolName, position,
+          values: {
+            class: entry.class_name,
+            school: schoolName,
+            grade: grade ? Number(grade) : null,
+            students: Number(entry.student_count),
+            progress: totalLessons > 0 ? Math.min(1, entry.completed_lessons / totalLessons) : null,
+            attempts: Number(entry.total_attempts),
+            average: Number(entry.avg_score),
+            maximum: Number(entry.max_score),
+            good
+          }
+        };
+      });
+      return classTableSort.order(rows, row => row);
     }
 
     function renderClassesTable() {
@@ -641,38 +743,33 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       const classSchoolHeading = document.getElementById('ranking-class-school-heading');
       if (classSchoolHeading) classSchoolHeading.hidden = !showSchool;
       updateRankingSummaryCards(selectedGrade);
-      const filtered = rawClassRankings.filter(c => {
-        if (selectedGrade === 'ALL') return true;
-        const g = getGrade(c.class_name);
-        return g === selectedGrade;
-      });
+      const ordered = getSortedClassRows(selectedGrade);
 
       classesRankingRows.replaceChildren();
 
-      if (!filtered.length) {
+      if (!ordered.length) {
         rankingStatus.textContent = rawClassRankings.length
           ? 'Không có lớp nào thuộc khối đã chọn.'
           : 'Chưa có lớp nào nộp bài luyện tập.';
         return;
       }
-      rankingStatus.textContent = `Hiển thị bảng xếp hạng ${filtered.length} lớp.`;
+      rankingStatus.textContent = `Hiển thị bảng xếp hạng ${ordered.length} lớp.`;
 
-      filtered.forEach((c, idx) => {
+      ordered.forEach((row, idx) => {
+        const c = row.entry;
+        const grade = row.grade;
         const tr = document.createElement('tr');
-        const g = getGrade(c.class_name);
-        const totalLessons = getTotalLessons(c.class_name, c.school_id);
-        const goodRatio = c.total_attempts > 0 ? Math.round((c.good_count * 100) / c.total_attempts) : 0;
-        const schoolName = showSchool ? schoolManagement.label(c.school_id) : '';
+        const goodRatio = Math.round(row.values.good * 100);
 
         tr.innerHTML = `
           <td style="text-align: center;">${renderRankBadge(idx)}</td>
           <td>
             <div style="font-weight: 900; font-size: 1.05rem; color: var(--primary-dark);">Lớp ${escapeHtml(c.class_name)}</div>
           </td>
-          ${showSchool ? `<td style="font-weight: 700; color: var(--text);">${escapeHtml(schoolName)}</td>` : ''}
-          <td>${g ? `<span class="grade-chip">Khối ${g}</span>` : '<span style="color: var(--muted);">--</span>'}</td>
+          ${showSchool ? `<td style="font-weight: 700; color: var(--text);">${escapeHtml(row.schoolName)}</td>` : ''}
+          <td>${grade ? `<span class="grade-chip">Khối ${grade}</span>` : '<span style="color: var(--muted);">--</span>'}</td>
           <td style="text-align: center; font-weight: 800;">${c.student_count} em</td>
-          <td>${renderProgressBar(c.completed_lessons, totalLessons)}</td>
+          <td>${renderProgressBar(c.completed_lessons, row.totalLessons)}</td>
           <td style="text-align: center; font-weight: 700; color: var(--muted);">${c.total_attempts}</td>
           <td style="text-align: center;">
             <span class="score-cell" style="color: ${Number(c.avg_score) >= EXCELLENT_SCORE ? '#059669' : Number(c.avg_score) >= GOOD_SCORE ? '#b45309' : '#b91c1c'};">
@@ -694,21 +791,8 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           switchRankingMode('students');
         };
 
-        classTableSort.add(tr, {
-          rank: idx + 1,
-          class: c.class_name,
-          school: schoolName,
-          grade: g ? Number(g) : null,
-          students: Number(c.student_count),
-          progress: totalLessons > 0 ? Math.min(1, c.completed_lessons / totalLessons) : null,
-          attempts: Number(c.total_attempts),
-          average: Number(c.avg_score),
-          maximum: Number(c.max_score),
-          good: c.total_attempts > 0 ? c.good_count / c.total_attempts : 0
-        }, idx);
         classesRankingRows.append(tr);
       });
-      classTableSort.apply();
     }
 
     function getSortedStudentRows(sourceStudents = rawStudentRankings) {
@@ -717,10 +801,8 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         const total = getTotalLessons(student.class_name, student.school_id);
         return {
           student,
-          rank: index + 1,
-          position: index,
+          position: index, // The API already orders equal averages by fastest time across pages.
           values: {
-            rank: index + 1,
             student_name: student.student_name,
             class_name: student.class_name,
             school_name: showSchool ? schoolManagement.label(student.school_id) : '',
@@ -771,7 +853,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         studentsPerClass.set(key, (studentsPerClass.get(key) || 0) + 1);
       }
 
-      ordered.forEach(row => {
+      ordered.forEach((row, index) => {
         const s = row.student;
         const tr = document.createElement('tr');
         const totalLessons = getTotalLessons(s.class_name, s.school_id);
@@ -779,7 +861,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         const schoolName = showSchool ? schoolManagement.label(s.school_id) : '';
 
         tr.innerHTML = `
-          <td style="text-align: center;">${renderRankBadge(row.rank - 1)}</td>
+          <td style="text-align: center;">${renderRankBadge(index)}</td>
           <td class="student-name-cell">
             <div class="student-name">${escapeHtml(s.student_name)}</div>
             ${canEditStudentInfo() ? `<div class="student-row-actions" data-edit-mode>
@@ -1016,6 +1098,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
             const title = lessonCatalog.find(lesson => lesson.id === attempt.lesson_id)?.title || attempt.lesson_id;
             const position = attemptsRows.rows.length;
             const row = attemptsRows.insertRow();
+            row.insertCell().setAttribute('data-row-number', '');
             attemptTableSort.add(row, {
               lesson: title,
               score: Number(attempt.score),
@@ -1285,27 +1368,23 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
 
         if (rankingMode === 'classes') {
           const selectedGrade = rankingGradeFilter.value;
-          const filtered = rawClassRankings.filter(c => {
-            if (selectedGrade === 'ALL') return true;
-            return getGrade(c.class_name) === selectedGrade;
-          });
+          const ordered = getSortedClassRows(selectedGrade);
 
           const header = ['Hạng', 'Lớp', ...(showSchool ? ['Trường học'] : []), 'Khối', 'Sĩ số tham gia', 'Số bài hoàn thành', 'Tổng số bài khối', 'Tiến độ (%)', 'Tổng lượt làm', 'Điểm trung bình', 'Điểm cao nhất', 'Tỉ lệ Xuất sắc (>=9đ)', 'Lần nộp gần nhất'];
           const lines = [
             header,
-            ...filtered.map((c, i) => {
-              const g = getGrade(c.class_name);
-              const totalLessons = getTotalLessons(c.class_name, c.school_id);
-              const percent = totalLessons > 0 ? Math.round((c.completed_lessons / totalLessons) * 100) : 0;
-              const goodRatio = c.total_attempts > 0 ? Math.round((c.good_count * 100) / c.total_attempts) : 0;
+            ...ordered.map((row, index) => {
+              const c = row.entry;
+              const percent = Math.round((row.values.progress ?? 0) * 100);
+              const goodRatio = Math.round(row.values.good * 100);
               return [
-                i + 1,
+                index + 1,
                 c.class_name,
-                ...(showSchool ? [schoolManagement.label(c.school_id)] : []),
-                g ? `Khối ${g}` : '',
+                ...(showSchool ? [row.schoolName] : []),
+                row.grade ? `Khối ${row.grade}` : '',
                 c.student_count,
                 c.completed_lessons,
-                totalLessons,
+                row.totalLessons,
                 `${percent}%`,
                 c.total_attempts,
                 exportScore(c.avg_score, format),
@@ -1317,8 +1396,9 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           ];
 
           const allGrades = selectedGrade === 'ALL';
-          await downloadReport(format, `Bang_Xep_Hang_Tien_Do_Cac_Lop_${allGrades ? 'Toan_Truong' : 'Khoi_' + selectedGrade}`,
-            'Bảng xếp hạng tiến độ các lớp', allGrades ? 'Tất cả khối' : `Khối ${selectedGrade}`, lines, showSchool);
+          const levelLabel = SCHOOL_LEVELS.find(level => level.id === resultLevel.value)?.label;
+          await downloadReport(format, `Bang_Xep_Hang_Tien_Do_Cac_Lop_${allGrades ? (levelLabel || 'Toan_Truong') : 'Khoi_' + selectedGrade}`,
+            'Bảng xếp hạng tiến độ các lớp', allGrades ? (levelLabel || 'Tất cả khối') : `Khối ${selectedGrade}`, lines, showSchool);
         } else {
           const parsedClass = parseScopedClass(rankingClassSelect.value || 'ALL');
           const selectedClass = parsedClass.className;
@@ -1332,6 +1412,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
                 offset: String(page),
                 limit: String(STUDENT_PAGE_SIZE),
                 grade: rankingGradeFilter.value,
+                level: resultLevel.value,
                 className: selectedClass || 'ALL',
                 search: rankingSearchInput.value.trim()
               });
@@ -1349,13 +1430,13 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           const header = ['Hạng', 'Họ và tên', 'Lớp', ...(showSchool ? ['Trường học'] : []), 'Khối', 'Số bài hoàn thành', 'Tổng số bài khối', 'Tiến độ (%)', 'Tổng lượt làm', 'Điểm trung bình', 'Điểm cao nhất', 'Thời gian làm TB', 'Lần nộp gần nhất'];
           const lines = [
             header,
-            ...filtered.map(row => {
+            ...filtered.map((row, index) => {
               const s = row.student;
               const g = getGrade(s.class_name);
               const totalLessons = getTotalLessons(s.class_name, s.school_id);
               const percent = totalLessons > 0 ? Math.round((s.completed_lessons / totalLessons) * 100) : 0;
               return [
-                row.rank,
+                index + 1,
                 s.student_name,
                 s.class_name,
                 ...(showSchool ? [schoolManagement.label(s.school_id)] : []),
@@ -1452,6 +1533,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
 
     const loadManagedLessons = initializeLessonEditor({
       save: body => api('/api/lessons', { method: 'POST', body }),
+      copy: payload => api('/api/lessons', { method: 'POST', body: JSON.stringify({ action: 'copy', ...payload }) }),
       update: body => api('/api/lessons', { method: 'PUT', body }),
       remove: id => api(`/api/lessons?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
       listManaged: () => api('/api/lessons?manage=1'),
@@ -1473,16 +1555,16 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       download: downloadFile
     });
 
-    async function fetchStats() {
+    async function fetchStats(background = false) {
       const requestId = ++statsRequestId;
       const lessonId = lessonSelect.value;
       if (!lessonId) return;
-      const parsedClass = parseScopedClass(classFilter.value);
-      const params = new URLSearchParams({ lessonId, stats: '1', search: searchInput.value.trim() });
-      if (parsedClass.className !== 'ALL') params.set('className', parsedClass.className);
-      if (parsedClass.classSchoolId) params.set('classSchoolId', parsedClass.classSchoolId);
-      questionStatsStatus.textContent = 'Đang tải thống kê từng câu...';
-      questionStatsList.replaceChildren();
+      const params = resultFilters(lessonId);
+      params.set('stats', '1');
+      if (!background) {
+        questionStatsStatus.textContent = 'Đang tải thống kê từng câu...';
+        questionStatsList.replaceChildren();
+      }
       try {
         const stats = (await api(`/api/teacher?${params}`)).stats;
         if (requestId !== statsRequestId) return;
@@ -1596,6 +1678,19 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       }
     }
 
+    function resultSortValues(row, schoolName) {
+      return {
+        name: row.student_name,
+        class: row.class_name,
+        school: schoolName,
+        correct: Number(row.correct_count),
+        score: Number(row.score),
+        level: getScoreLevel(Number(row.score)),
+        duration: durationSortValue(row.time_taken_seconds),
+        submitted: Date.parse(row.submitted_at)
+      };
+    }
+
     function renderTable() {
       const showSchool = schoolManagement.isAll;
       const resultSchoolHeading = document.getElementById('result-school-heading');
@@ -1612,11 +1707,11 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       allRows.forEach((r, idx) => {
         const tr = document.createElement('tr');
         const schoolName = showSchool ? schoolManagement.label(r.school_id) : '';
+        const sortValues = resultSortValues(r, schoolName);
 
         // STT
         const tdIdx = document.createElement('td');
-        tdIdx.textContent = idx + 1;
-        tdIdx.style.color = 'var(--muted)';
+        tdIdx.setAttribute('data-row-number', '');
 
         // Tên
         const tdName = document.createElement('td');
@@ -1643,8 +1738,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         const tdBadge = document.createElement('td');
         const badge = document.createElement('span');
         badge.className = 'badge';
-        const numScore = Number(r.score);
-        const scoreLevel = getScoreLevel(numScore);
+        const scoreLevel = sortValues.level;
         if (scoreLevel === 3) {
           badge.className += ' badge-excellent';
           badge.textContent = 'Xuất sắc';
@@ -1711,29 +1805,67 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           tr.append(tdAction);
         }
 
-        resultTableSort.add(tr, {
-          index: idx + 1,
-          name: r.student_name,
-          class: r.class_name,
-          school: schoolName,
-          correct: Number(r.correct_count),
-          score: numScore,
-          level: scoreLevel,
-          duration: durationSortValue(r.time_taken_seconds),
-          submitted: Date.parse(r.submitted_at)
-        }, idx);
+        resultTableSort.add(tr, sortValues, idx);
         rowsEl.append(tr);
       });
       resultTableSort.apply();
     }
 
-    async function fetchResults(reset = true, refreshClassOptions = reset) {
+    function resultFilters(lessonId = lessonSelect.value) {
+      const parsedClass = parseScopedClass(classFilter.value);
+      const params = new URLSearchParams({ lessonId, search: searchInput.value.trim() });
+      if (parsedClass.className !== 'ALL') params.set('className', parsedClass.className);
+      if (parsedClass.classSchoolId) params.set('classSchoolId', parsedClass.classSchoolId);
+      return params;
+    }
+
+    function canCheckResults() {
+      return teacherIdentity && !dashboardSection.hidden && currentTab === 'lessons'
+        && !document.hidden && lessonSelect.value;
+    }
+
+    function scheduleResultsCheck(delay = RESULTS_CHECK_INTERVAL_MS) {
+      clearTimeout(resultsCheckTimer);
+      if (canCheckResults() && !checkingResults) {
+        resultsCheckTimer = setTimeout(checkForNewResults, delay);
+      }
+    }
+
+    async function checkForNewResults() {
+      if (!canCheckResults() || checkingResults) return;
+      const params = resultFilters();
+      if (loadMoreBtn.disabled || loadedResultFilters !== params.toString()) {
+        scheduleResultsCheck();
+        return;
+      }
+      const requestId = resultsRequestId;
+      params.set('type', 'results-check');
+      checkingResults = true;
+      try {
+        const data = await api('/api/teacher?' + params);
+        if (!canCheckResults() || requestId !== resultsRequestId || loadMoreBtn.disabled) return;
+        if (data.latestId && data.latestId !== allRows[0]?.id) {
+          await fetchResults(true, classFilter.value === 'ALL', true);
+        }
+      } catch {
+        // Keep the displayed results if a background request fails.
+      } finally {
+        checkingResults = false;
+        scheduleResultsCheck();
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => scheduleResultsCheck(0));
+
+    async function fetchResults(reset = true, refreshClassOptions = reset, background = false) {
       const requestId = ++resultsRequestId;
       try {
+        clearTimeout(resultsCheckTimer);
         loadMoreBtn.disabled = true;
-        if (reset) {
+        if (reset && !background) {
           clearTimeout(searchTimer);
           ++statsRequestId;
+          loadedResultFilters = null;
           offset = 0;
           allRows = [];
           rowsEl.replaceChildren();
@@ -1752,36 +1884,54 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           return;
         }
 
-        tableStatus.textContent = 'Đang tải danh sách kết quả...';
-        if (refreshClassOptions) await fetchClassOptions(lessonId, requestId);
+        if (!background) tableStatus.textContent = 'Đang tải danh sách kết quả...';
+        if (refreshClassOptions && !background) await fetchClassOptions(lessonId, requestId);
         if (requestId !== resultsRequestId) return;
-        const parsedClass = parseScopedClass(classFilter.value);
-        const params = new URLSearchParams({ lessonId, offset: String(offset), search: searchInput.value.trim() });
-        if (parsedClass.className !== 'ALL') params.set('className', parsedClass.className);
-        if (parsedClass.classSchoolId) params.set('classSchoolId', parsedClass.classSchoolId);
-        if (reset) fetchStats();
-        const data = await api(`/api/teacher?${params}`);
-        if (requestId !== resultsRequestId) return;
-        
-        allRows = reset ? data.rows : [...allRows, ...data.rows];
-        offset += data.rows.length;
-        loadMoreBtn.hidden = data.rows.length < 100;
+        const params = resultFilters(lessonId);
+        const filters = params.toString();
+        if (reset && !background) fetchStats();
+        // Rebuild any previously loaded pages before replacing the displayed table.
+        const nextRows = new Map((reset ? [] : allRows).map(row => [row.id, row]));
+        let nextOffset = reset ? 0 : offset;
+        let hasMore;
+        do {
+          params.set('offset', String(nextOffset));
+          const data = await api('/api/teacher?' + params);
+          if (requestId !== resultsRequestId || (background && !canCheckResults())) return;
+          for (const row of data.rows) nextRows.set(row.id, row);
+          nextOffset += data.rows.length;
+          hasMore = data.rows.length === RESULTS_PAGE_SIZE;
+        } while (background && hasMore && nextRows.size < allRows.length);
+
+        allRows = [...nextRows.values()];
+        loadedResultFilters = filters;
+        offset = allRows.length;
+        loadMoreBtn.hidden = !hasMore;
 
         renderTable();
+        if (background) {
+          const updates = [fetchStats(true)];
+          if (refreshClassOptions) updates.push(fetchClassOptions(lessonId, requestId).catch(() => {}));
+          await Promise.all(updates);
+        }
       } catch (e) {
-        if (requestId !== resultsRequestId) return;
+        if (requestId !== resultsRequestId || background) return;
         tableStatus.textContent = e.message;
         if (e.message.includes('đăng nhập lại') || e.message.includes('hết hạn')) {
           showLogin();
         }
       } finally {
-        if (requestId === resultsRequestId) loadMoreBtn.disabled = false;
+        if (requestId === resultsRequestId) {
+          loadMoreBtn.disabled = false;
+          scheduleResultsCheck();
+        }
       }
     }
 
     async function showDashboard(identity) {
       teacherIdentity = identity;
       await schoolManagement.load(identity);
+      updateResultGradeOptions();
       loadManagedLessons.syncScopeOptions?.('');
       await loadAcademicYears(false);
       tabAccountsBtn.hidden = identity.role !== 'admin';
@@ -1796,6 +1946,8 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       personalForm.hidden = true;
       personalEdit.hidden = identity.role !== 'teacher';
       personalStatus.textContent = '';
+      classesEdit.hidden = classesAccountEdit.hidden = identity.role !== 'teacher';
+      classesStatus.textContent = '';
       accountMenu.open = false;
       accountMenu.hidden = false;
     }
@@ -1817,9 +1969,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
         if (pubIds.length > 1) {
           const schoolSummary = pubIds.map(id => {
             const cls = identity.classesBySchool?.[id];
-            return Array.isArray(cls)
-              ? `${schoolManagement.label(id)} (${cls.length ? cls.join(', ') : 'chưa giao lớp'})`
-              : `${schoolManagement.label(id)} (chỉ đăng bài)`;
+            return `${schoolManagement.label(id)} (${cls?.length ? cls.join(', ') : 'chưa có lớp'})`;
           }).join(' • ');
           details.push([`Quản lý (${pubIds.length} trường)`, schoolSummary]);
         }
@@ -1900,6 +2050,78 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
       }
     });
 
+    function showTeachingClasses() {
+      classesInput.value = classesForSchool(classesSchool.value).join(', ');
+      const school = schoolManagement.list.find(item => item.id === classesSchool.value);
+      const grades = GRADES.filter(grade => schoolSupportsGrade(school, grade));
+      classesInput.placeholder = `Ví dụ ${grades[0]}A1, ${grades[0]}A2`;
+      classesStatus.textContent = '';
+    }
+
+    function openTeachingClasses() {
+      if (classesDialog.hidden) {
+        const schools = schoolManagement.list.filter(school => teacherIdentity.publicationSchoolIds.includes(school.id));
+        classesSchool.replaceChildren(...schools.map(school => new Option(schoolManagement.label(school.id), school.id)));
+        const preferredSchool = schoolManagement.isAll ? teacherIdentity.schoolId : schoolManagement.id;
+        if (schools.some(school => school.id === preferredSchool)) classesSchool.value = preferredSchool;
+        showTeachingClasses();
+        classesDialog.hidden = false;
+        if (supportsClassesModal) classesDialog.showModal();
+        else classesDialog.classList.add('is-inline');
+      }
+      classesSchool.focus();
+    }
+
+    classesEdit.addEventListener('click', openTeachingClasses);
+    classesAccountEdit.addEventListener('click', () => {
+      accountMenu.open = false;
+      openTeachingClasses();
+    });
+    classesSchool.addEventListener('change', showTeachingClasses);
+    function resetTeachingClassesDialog() {
+      classesDialog.hidden = true;
+      classesStatus.textContent = '';
+      classesEdit.focus();
+    }
+    classesDialog.addEventListener('close', resetTeachingClassesDialog);
+    classesDialog.addEventListener('cancel', event => {
+      if (classesSchool.disabled) event.preventDefault();
+    });
+    classesCancel.addEventListener('click', () => {
+      if (supportsClassesModal) classesDialog.close();
+      else resetTeachingClassesDialog();
+    });
+
+    classesForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (classesSchool.disabled) return;
+      const schoolId = classesSchool.value;
+      const classes = classesInput.value.split(',').map(value => value.trim()).filter(Boolean);
+      const controls = Array.from(classesForm.elements);
+      controls.forEach(control => { control.disabled = true; });
+      classesStatus.textContent = 'Đang lưu…';
+      try {
+        const updated = await api('/api/teacher', {
+          method: 'POST', body: JSON.stringify({ action: 'update-teaching-classes', schoolId, classes })
+        });
+        if (schoolId === teacherIdentity.schoolId) teacherIdentity.classes = updated.classes;
+        if (schoolId === teacherIdentity.schoolId || updated.classes.length) {
+          teacherIdentity.classesBySchool[schoolId] = updated.classes;
+        } else {
+          delete teacherIdentity.classesBySchool[schoolId];
+        }
+        showTeachingClasses();
+        classesStatus.textContent = 'Đã lưu lớp tại ' + schoolManagement.label(schoolId) + '.';
+        schoolManagement.refreshResultSchools(teacherIdentity);
+        await refreshSchoolResults();
+      } catch (error) {
+        classesStatus.textContent = error.message;
+      } finally {
+        controls.forEach(control => { control.disabled = false; });
+        if (!classesDialog.hidden && !classesDialog.contains(document.activeElement)) classesSave.focus();
+      }
+    });
+
     logoutBtn.addEventListener('click', async () => {
       logoutBtn.disabled = true;
       try {
@@ -1924,6 +2146,8 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
     function showLogin() {
       loginSection.hidden = false;
       dashboardSection.hidden = true;
+      loadedResultFilters = null;
+      scheduleResultsCheck();
       accountMenu.open = false;
       accountMenu.hidden = true;
     }
@@ -2025,20 +2249,27 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
           if (rows.length < 100) break;
         }
 
+        const ordered = resultTableSort.order(all.map((row, position) => {
+          const schoolName = showSchool ? schoolManagement.label(row.school_id) : '';
+          return { row, position, schoolName, values: resultSortValues(row, schoolName) };
+        }), entry => entry);
         const header = ['STT', 'Họ và tên', 'Lớp', ...(showSchool ? ['Trường học'] : []), 'Số câu đúng', 'Tổng câu hỏi', 'Điểm', 'Thời gian làm bài', 'Thời điểm nộp'];
         const lines = [
           header,
-          ...all.map((r, i) => [
-            i + 1,
-            r.student_name,
-            r.class_name,
-            ...(showSchool ? [schoolManagement.label(r.school_id)] : []),
-            r.correct_count,
-            r.total_questions,
-            exportScore(r.score, format),
-            formatDuration(r.time_taken_seconds),
-            new Date(r.submitted_at).toLocaleString('vi-VN')
-          ])
+          ...ordered.map((entry, index) => {
+            const r = entry.row;
+            return [
+              index + 1,
+              r.student_name,
+              r.class_name,
+              ...(showSchool ? [entry.schoolName] : []),
+              r.correct_count,
+              r.total_questions,
+              exportScore(r.score, format),
+              formatDuration(r.time_taken_seconds),
+              new Date(r.submitted_at).toLocaleString('vi-VN')
+            ];
+          })
         ];
 
         const classScopeLabel = selectedClass !== 'ALL'
@@ -2120,7 +2351,7 @@ import { EXCELLENT_SCORE, GOOD_SCORE, PASS_SCORE, getScoreLevel } from '../lib/s
 
     async function openGradebookDialog(preferredGrade) {
       gradebookStatus.textContent = '';
-      if (['3', '4', '5'].includes(String(preferredGrade))) {
+      if (gradeFilterValid(String(preferredGrade)) && Array.from(gradebookGrade.options).some(option => option.value === String(preferredGrade))) {
         gradebookGrade.value = String(preferredGrade);
       }
       if (!isRankingLoaded) {

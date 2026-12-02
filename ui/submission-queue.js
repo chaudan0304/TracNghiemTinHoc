@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'quiz-pending-submissions-v1';
 const MAX_PENDING_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_PENDING_ITEMS = 20;
+const gradeErrors = ['CLASS_GRADE_MISMATCH', 'SCHOOL_GRADE_MISMATCH'];
 let activeFlush = null;
 
 function defaultStorage() {
@@ -78,7 +79,11 @@ export async function postSubmission(payload, fetchImpl = globalThis.fetch) {
     });
     const rateLimited = response.status === 429;
     const data = response.ok ? await response.json() : null;
-    return { ok: response.ok, data, rateLimited, retryable: rateLimited || response.status >= 500, status: response.status };
+    const failure = !response.ok && response.status === 400 && response.json
+      ? await response.json().catch(() => null)
+      : null;
+    const gradeMismatch = gradeErrors.includes(failure?.error);
+    return { ok: response.ok, data, gradeMismatch, rateLimited, retryable: rateLimited || response.status >= 500, status: response.status };
   } catch (error) {
     console.error('Không thể gửi kết quả:', error);
     return { ok: false, data: null, rateLimited: false, retryable: true, status: 0 };
@@ -95,6 +100,7 @@ export function flushPendingSubmissions(options = {}) {
     const succeeded = [];
     const dropped = [];
     const remaining = [];
+    let gradeMismatches = 0;
     for (const entry of entries) {
       if (excludeId && entry.payload.id === excludeId) {
         remaining.push(entry);
@@ -104,6 +110,9 @@ export function flushPendingSubmissions(options = {}) {
       if (result.ok) {
         removePendingSubmission(entry.payload.id, storage, now);
         succeeded.push(entry);
+      } else if (result.gradeMismatch) {
+        gradeMismatches++;
+        remaining.push(entry);
       } else if (!result.retryable) {
         removePendingSubmission(entry.payload.id, storage, now);
         dropped.push(entry);
@@ -111,7 +120,7 @@ export function flushPendingSubmissions(options = {}) {
         remaining.push(entry);
       }
     }
-    return { succeeded, dropped, remaining };
+    return { succeeded, dropped, remaining, gradeMismatches };
   };
 
   if (storage === defaultStorage() && fetchImpl === globalThis.fetch) {

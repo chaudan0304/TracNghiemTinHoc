@@ -80,6 +80,15 @@ test('submission queue saves, deduplicates, prunes stale entries, and flushes se
 
   removePendingSubmission('excluded-current', storage, now + 100);
   assert.deepEqual(readPendingSubmissions(storage, now + 100).map(e => e.payload.id), ['retry-fail-transient']);
+
+  const blocked = await flushPendingSubmissions({
+    storage,
+    now: now + 100,
+    fetchImpl: async () => ({ status: 400, ok: false, json: async () => ({ error: 'CLASS_GRADE_MISMATCH' }) })
+  });
+  assert.equal(blocked.gradeMismatches, 1);
+  assert.deepEqual(blocked.dropped, []);
+  assert.deepEqual(readPendingSubmissions(storage, now + 100).map(e => e.payload.id), ['retry-fail-transient']);
 });
 
 test('quiz draft validates permutations, answers, and expiration', () => {

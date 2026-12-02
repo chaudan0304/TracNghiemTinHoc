@@ -101,8 +101,10 @@ test('a teacher sees and edits results only for assigned classes in the selected
     }];
     if (query.includes('FROM quiz_attempts')) {
       scopedReads++;
-      assert.ok(values.includes('school-b'));
-      assert.ok(values.includes('["5A2"]'));
+      const emptySchool = values.includes('school-c');
+      assert.ok(values.includes(emptySchool ? '[]' : '["5A2"]'));
+      assert.ok(emptySchool || values.includes('school-b'));
+      assert.match(query, /jsonb_exists/);
     }
     return [];
   };
@@ -115,18 +117,86 @@ test('a teacher sees and edits results only for assigned classes in the selected
   };
   assert.equal(await send('GET', '/api/teacher?lessonId=lop-4-bai-6&className=5A2&schoolId=school-b'), 200);
   assert.equal(await send('GET', '/api/teacher?lessonId=lop-4-bai-6&className=4A1&schoolId=school-b'), 403);
+  assert.equal(await send('GET', '/api/teacher?lessonId=lop-4-bai-6&schoolId=school-c'), 200);
+  assert.equal(await send('GET', '/api/teacher?type=academic-years&schoolId=school-c'), 200);
   assert.equal(await send('GET', '/api/teacher?lessonId=lop-4-bai-6&className=5A2&schoolId=school-c'), 403);
+  assert.equal(await send('GET', '/api/teacher?lessonId=lop-4-bai-6&schoolId=school-other'), 403);
   assert.equal(await send('POST', '/api/teacher', { action: 'edit-student', schoolId: 'school-b',
     sourceName: 'An', targetName: 'An moi', className: '5A2', targetClass: '4A1' }), 403);
-  assert.equal(scopedReads, 1);
+  assert.equal(await send('POST', '/api/teacher', { action: 'edit-student', schoolId: 'school-c',
+    sourceName: 'An', targetName: 'An moi', className: '5A2', targetClass: '5A2' }), 403);
+  assert.equal(scopedReads, 3);
+});
+
+test('teachers save their own class list for one granted school, including schools with no classes yet', async () => {
+  const account = {
+    active: true, session_version: version, school_id: 'school-a', classes: ['4A1'],
+    additional_school_ids: ['school-b', 'school-c'], additional_school_classes: { 'school-c': ['5A2'] }
+  };
+  let writes = 0;
+  const sql = async (parts, ...values) => {
+    const query = parts.join('?');
+    if (query.includes('FROM teacher_accounts')) return [account];
+    if (query.includes('UPDATE teacher_accounts')) {
+      writes++;
+      assert.match(query, /WHERE username = \? AND session_version = \? AND active/);
+      assert.ok(values.includes('gv.an'));
+      assert.ok(values.includes(version));
+      const schoolId = values.find(value => account.additional_school_ids.includes(value) || value === account.school_id);
+      assert.match(query, schoolId === account.school_id ? /AND COALESCE/ : /ANY\(additional_school_ids\)/);
+      const classes = JSON.parse(values.find(value => typeof value === 'string' && value.startsWith('[')));
+      if (schoolId === account.school_id) account.classes = classes;
+      else if (classes.length) account.additional_school_classes[schoolId] = classes;
+      else delete account.additional_school_classes[schoolId];
+      return [{ username: 'gv.an' }];
+    }
+    return [];
+  };
+  const handler = createTeacherHandler(() => sql, async () => {});
+  const headers = { cookie: 'teacher_session=' + teacherSessionToken('gv.an', version) };
+  const send = async (request, requestHeaders = headers) => {
+    const res = response();
+    await handler({ ...request, headers: requestHeaders }, res);
+    return res;
+  };
+  const save = (schoolId, classes, extra, requestHeaders) => send({ method: 'POST',
+    body: { action: 'update-teaching-classes', schoolId, classes, ...extra } }, requestHeaders);
+  const read = (schoolId, className) => send({ method: 'GET',
+    url: '/api/teacher?type=student-attempts&studentName=An&schoolId=' + schoolId + '&className=' + className });
+
+  assert.equal((await save('school-other', ['4A1'])).code, 403);
+  assert.equal((await save('ALL', ['4A1'])).code, 400);
+  assert.equal((await save('school-b', [''])).code, 400);
+  assert.equal((await save('school-b', ['4A1'], { username: 'gv.other' })).code, 400);
+  assert.equal((await save('school-b', ['4A1'], {}, admin)).code, 403);
+  assert.equal((await save('school-b', ['4A1'], {}, {})).code, 401);
+  assert.equal(writes, 0);
+
+  assert.equal((await read('school-b', '4A2')).code, 403);
+  const added = await save('school-b', [' 4a2 ', '4A2']);
+  assert.equal(added.code, 200);
+  assert.deepEqual(added.body, { schoolId: 'school-b', classes: ['4A2'] });
+  assert.deepEqual(account.classes, ['4A1']);
+  assert.deepEqual(account.additional_school_classes, { 'school-b': ['4A2'], 'school-c': ['5A2'] });
+  assert.equal((await read('school-b', '4A2')).code, 200);
+  assert.equal((await read('school-b', '4A1')).code, 403);
+
+  assert.equal((await save('school-a', ['3A1'])).code, 200);
+  assert.deepEqual(account.classes, ['3A1']);
+  assert.equal((await read('school-a', '4A1')).code, 403);
+  assert.equal((await read('school-a', '3A1')).code, 200);
+  assert.equal((await save('school-b', [])).code, 200);
+  assert.deepEqual(account.additional_school_classes, { 'school-c': ['5A2'] });
+  assert.deepEqual(account.additional_school_ids, ['school-b', 'school-c']);
+  assert.equal((await read('school-b', '4A2')).code, 403);
+  assert.equal(writes, 3);
 });
 
 test('account updates store the selected school and keep passwords when left unchanged', async () => {
   let update;
   const sql = async (parts, ...values) => {
     const query = parts.join('?');
-    if (query.includes('SELECT id FROM quiz_schools WHERE id = ?')) return values[0] === 'school-b' ? [{ id: 'school-b' }] : [];
-    if (query.includes('SELECT id FROM quiz_schools WHERE id = ANY')) return values[0].filter(id => id !== 'unknown').map(id => ({ id }));
+    if (query.includes('FROM quiz_schools WHERE id = ANY')) return values[0].filter(id => id !== 'unknown').map(id => ({ id }));
     if (query.includes('UPDATE teacher_accounts')) { update = { query, values }; return [{ username: 'gv.an' }]; }
     return [];
   };
@@ -163,9 +233,9 @@ test('student list returns active schools while school edits preserve stable ide
   const sql = async (parts, ...values) => {
     const query = parts.join('?');
     calls.push({ query, values });
-    if (query.includes('SELECT id, name FROM quiz_schools')) {
+    if (query.includes('SELECT id, name, levels FROM quiz_schools')) {
       assert.match(query, /WHERE active = true/);
-      return [{ id: 'school-a', name: 'Trường A' }];
+      return [{ id: 'school-a', name: 'Trường A', levels: ['primary'] }];
     }
     if (query.includes('UPDATE quiz_schools')) return [{ id: 'school-a', name: 'Trường đổi tên', active: false }];
     return [];
@@ -173,15 +243,15 @@ test('student list returns active schools while school edits preserve stable ide
   const publicResult = response();
   await createSchoolsHandler(() => sql)({ method: 'GET' }, publicResult);
   assert.equal(publicResult.code, 200);
-  assert.deepEqual(publicResult.body.schools, [{ id: 'school-a', name: 'Trường A' }]);
+  assert.deepEqual(publicResult.body.schools, [{ id: 'school-a', name: 'Trường A', levels: ['primary'] }]);
   const updated = response();
   await createTeacherHandler(() => sql, async () => {})({
-    method: 'POST', headers: admin, body: { action: 'update-school', id: 'school-a', name: 'Trường đổi tên', active: false }
+    method: 'POST', headers: admin, body: { action: 'update-school', id: 'school-a', name: 'Trường đổi tên', active: false, levels: ['middle', 'high'] }
   }, updated);
   assert.equal(updated.code, 200);
-  const mutation = calls.find(q => q.query.includes('UPDATE quiz_schools'));
+  const mutation = calls.find(q => q.query.includes('UPDATE quiz_schools SET name'));
   assert.match(mutation.query, /WHERE id = \?/);
-  assert.deepEqual(mutation.values, ['Trường đổi tên', false, 'school-a']);
+  assert.deepEqual(mutation.values, ['Trường đổi tên', false, ['middle', 'high'], 'school-a']);
 });
 
 test('retry cannot reuse an attempt id under another school and unavailable schools reject new submissions', async () => {
@@ -254,6 +324,7 @@ test('multi-school teacher reads ALL assigned schools at once while isolating cl
     if (query.includes('FROM quiz_lessons')) return seedCatalog();
     queries.push({ query, values });
     if (query.includes('WITH student_agg AS')) {
+      assert.match(query, /ROW_NUMBER\(\) OVER \(\s*ORDER BY avg_score DESC, ranking_avg_time_seconds ASC NULLS LAST, student_name ASC, class_name ASC, school_id ASC\s*\)/);
       return [{
         total: 1, good: 1, fair: 0, pass: 0, low: 0,
         students: [{ school_id: 'school-b', student_name: 'Bình', class_name: '5A2', completed_lessons: 5, total_attempts: 5, avg_score: 9.5, max_score: 10, avg_time_seconds: 120, latest_submission: '2026-11-29T10:00:00Z' }]

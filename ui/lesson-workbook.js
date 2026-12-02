@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { LESSON_LIMITS, normalizeNewLessons } from '../lib/lesson-input.js';
+import { gradeFilterValid } from '../lib/education.js';
 
 const requiredColumns = [
   ['Khối', 9], ['Tên bài', 32], ['Thời gian (phút)', 19], ['Câu hỏi', 52],
@@ -70,8 +71,8 @@ export async function readLessonWorkbook(file) {
     if (![gradeText, title, timeText, question, a, b, c, d].every(Boolean)) {
       throw new Error(`Dòng ${number}: Hãy điền đủ khối, tên bài, thời gian, câu hỏi và 4 phương án.`);
     }
-    if (!/^[345]$/.test(gradeText) || !/^\d{1,3}$/.test(timeText) || Number(timeText) < 1 || Number(timeText) > 120) {
-      throw new Error(`Dòng ${number}: Khối phải là 3, 4 hoặc 5 và thời gian từ 1 đến 120 phút.`);
+    if (!gradeFilterValid(gradeText) || !/^\d{1,3}$/.test(timeText) || Number(timeText) < 1 || Number(timeText) > 120) {
+      throw new Error(`Dòng ${number}: Khối phải từ 3 đến 12 và thời gian từ 1 đến 120 phút.`);
     }
     if (!/^[ABCD]$/i.test(answer)) throw new Error(`Dòng ${number}: Đáp án đúng phải là A, B, C hoặc D.`);
     const grade = Number(gradeText);

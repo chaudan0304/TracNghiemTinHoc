@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { database, json } from '../lib/server.js';
 import { authenticateTeacher } from '../lib/teacher-auth.js';
-import { validSchoolId } from '../lib/schools.js';
-import { LESSON_LIMITS, LessonInputError, normalizeLessonUpdate, normalizeNewLessons } from '../lib/lesson-input.js';
+import { findSchoolsByIds, validSchoolId } from '../lib/schools.js';
+import { schoolSupportsGrade } from '../lib/education.js';
+import { LESSON_LIMITS, LessonInputError, normalizeLessonTitle, normalizeLessonUpdate, normalizeNewLessons } from '../lib/lesson-input.js';
 import { createLessons, deleteLessonIfUnused, getLessonSchoolIds, listLessons, loadLesson, questionFeedback, reviseSystemLesson, updateLesson, validLessonId, withLessonSchoolScope } from '../lib/lesson-store.js';
 
 function isSystemLesson(lesson) {
@@ -21,7 +22,8 @@ function hasLessonEditAccess(teacher, lesson) {
   return teacher.role === 'admin' || canManageCustomLesson(teacher, lesson);
 }
 
-async function resolveLessonSchoolIds(sql, teacher, rawSchoolId, rawSchoolIds, fallbackIds = [], isUpdate = false) {
+async function resolveLessonSchoolIds(sql, teacher, rawSchoolId, rawSchoolIds, grades, existingLesson = null) {
+  const fallbackIds = getLessonSchoolIds(existingLesson);
   let chosen;
   if (rawSchoolIds !== undefined) {
     if (rawSchoolIds === null || (Array.isArray(rawSchoolIds) && !rawSchoolIds.length)) {
@@ -49,22 +51,21 @@ async function resolveLessonSchoolIds(sql, teacher, rawSchoolId, rawSchoolIds, f
       error.status = 403;
       throw error;
     }
-    if (isUpdate && fallbackIds.some(id => !chosen.includes(id))) {
+    if (fallbackIds.some(id => !chosen.includes(id))) {
       const error = new Error('FORBIDDEN');
       error.status = 403;
       throw error;
     }
-    return chosen;
   }
 
-  if ((rawSchoolIds !== undefined || rawSchoolId !== undefined) && chosen.length > 0) {
-    if (chosen.length === 1) {
-      const [school] = await sql`SELECT id FROM quiz_schools WHERE id = ${chosen[0]}`;
-      if (!school) throw new LessonInputError('Không tìm thấy trường học đã chọn.');
-      return [school.id];
+  const schools = await findSchoolsByIds(sql, chosen);
+  if (schools.length !== chosen.length) throw new LessonInputError('Không tìm thấy trường học đã chọn.');
+  for (const school of schools) {
+    const incompatibleGrade = grades.find(grade => !schoolSupportsGrade(school, grade) &&
+      (existingLesson?.grade !== grade || !fallbackIds.includes(school.id)));
+    if (incompatibleGrade) {
+      throw new LessonInputError(`${school.name || school.id} không có khối ${incompatibleGrade}. Hãy chọn trường hoặc khối khác.`);
     }
-    const schools = await sql`SELECT id FROM quiz_schools WHERE id = ANY(${chosen}::text[])`;
-    if (schools.length !== chosen.length) throw new LessonInputError('Không tìm thấy trường học đã chọn.');
   }
   return chosen;
 }
@@ -84,19 +85,51 @@ function publicLessonSummary(lesson) {
   };
 }
 
+async function copySchoolLesson(sql, response, teacher, { sourceId, schoolId, title }) {
+  if (!validLessonId(sourceId)) throw new LessonInputError('Mã bài học nguồn không hợp lệ.');
+  if (!validSchoolId(schoolId)) throw new LessonInputError('Hãy chọn trường nhận bản sao.');
+  const lessonTitle = normalizeLessonTitle(title);
+  const source = await loadLesson(sql, sourceId);
+  if (source.replacedByLessonId) return json(response, 409, { error: 'LESSON_REPLACED' });
+  const sourceSchools = getLessonSchoolIds(source);
+  if (!sourceSchools.length || sourceSchools.includes(schoolId)) {
+    throw new LessonInputError('Hãy chọn một trường khác với các trường đang dùng bài gốc.');
+  }
+  const [school] = await findSchoolsByIds(sql, [schoolId]);
+  if (!school?.active) throw new LessonInputError('Trường nhận bản sao không tồn tại hoặc đã ngừng hoạt động.');
+  if (!schoolSupportsGrade(school, source.grade)) {
+    throw new LessonInputError(`Trường đã chọn không có khối ${source.grade}.`);
+  }
+  const { grade, subjectBadge, gameTitle, timeLimitSeconds, pointsPerQuestion, questions } = source;
+  const lesson = {
+    id: `lop-${grade}-copy-${randomUUID()}`,
+    grade, lessonTitle, subjectBadge, gameTitle, timeLimitSeconds, pointsPerQuestion, questions,
+    authorName: teacher.displayName,
+    schoolId,
+    ...(source.hidden ? { hidden: true } : {})
+  };
+  const [created] = await createLessons(sql, [lesson], teacher.username);
+  return json(response, 201, { id: created.id });
+}
+
 export function createLessonsHandler(getDatabase = database) {
   return async function handler(request, response) {
     try {
       if (request.method === 'POST') {
         const teacher = await authenticateTeacher(request, getDatabase);
         if (!teacher) return json(response, 401, { error: 'UNAUTHORIZED' });
+        if (request.body?.action === 'copy') {
+          if (teacher.role !== 'admin') return json(response, 403, { error: 'FORBIDDEN' });
+          return await copySchoolLesson(getDatabase(), response, teacher, request.body);
+        }
         const input = request.body?.lessons;
         if (Buffer.byteLength(JSON.stringify(input ?? null)) > LESSON_LIMITS.bytes) {
           throw new LessonInputError('Nội dung nhập quá lớn. Hãy chia thành nhiều lượt.');
         }
         const sql = getDatabase();
-        const lessonSchoolIds = await resolveLessonSchoolIds(sql, teacher, request.body?.schoolId, request.body?.schoolIds, [], false);
-        const lessons = normalizeNewLessons(input).map(lesson => withLessonSchoolScope({
+        const normalized = normalizeNewLessons(input);
+        const lessonSchoolIds = await resolveLessonSchoolIds(sql, teacher, request.body?.schoolId, request.body?.schoolIds, normalized.map(lesson => lesson.grade));
+        const lessons = normalized.map(lesson => withLessonSchoolScope({
           ...lesson,
           authorName: teacher.displayName
         }, lessonSchoolIds));
@@ -171,9 +204,9 @@ export function createLessonsHandler(getDatabase = database) {
             if (!id) return json(response, 409, { error: 'LESSON_REPLACED' });
             return json(response, 200, { id, hidden: Boolean(existing.hidden), schoolId: existing.schoolId ?? null, schoolIds: [] });
           }
-          const existingSchools = getLessonSchoolIds(existing);
-          const lessonSchoolIds = await resolveLessonSchoolIds(sql, teacher, body.schoolId, body.schoolIds, existingSchools, true);
-          nextLesson = withLessonSchoolScope(normalizeLessonUpdate(body, existing), lessonSchoolIds);
+          const normalized = normalizeLessonUpdate(body, existing);
+          const lessonSchoolIds = await resolveLessonSchoolIds(sql, teacher, body.schoolId, body.schoolIds, [normalized.grade], existing);
+          nextLesson = withLessonSchoolScope(normalized, lessonSchoolIds);
         }
         await updateLesson(sql, body.id, nextLesson);
         const updatedSchools = getLessonSchoolIds(nextLesson);
@@ -233,10 +266,12 @@ export function createLessonsHandler(getDatabase = database) {
               }))
           });
         }
+        const [school] = requestedSchool ? await findSchoolsByIds(getDatabase(), [requestedSchool]) : [];
         return json(response, 200, {
           lessons: rows
             .filter(lesson => {
               if (lesson.hidden || lesson.replacedByLessonId) return false;
+              if (!schoolSupportsGrade(school, lesson.grade)) return false;
               const targets = getLessonSchoolIds(lesson);
               return !targets.length || (requestedSchool && targets.includes(requestedSchool));
             })

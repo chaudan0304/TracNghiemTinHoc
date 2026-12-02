@@ -9,10 +9,14 @@
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/teacher.css">
   <link rel="stylesheet" href="/assets/mobile.css">
+  <link rel="stylesheet" href="/assets/guide.css">
 </head>
 <body>
   <header>
-    <a href="/" class="back-link">← Danh sách bài học</a>
+    <nav class="guide-header-links" aria-label="Điều hướng chính">
+      <a href="/" class="back-link">← Danh sách bài học</a>
+      <a href="/huong-dan#giao-vien" class="guide-link">Hướng dẫn sử dụng</a>
+    </nav>
     <div class="header-title">🎓 BẢNG KẾT QUẢ GIÁO VIÊN</div>
     <details id="teacher-account-menu" class="account-menu" hidden>
       <summary id="teacher-avatar" class="account-avatar" aria-label="Tài khoản">
@@ -47,6 +51,7 @@
           </div>
         </form>
         <p id="teacher-personal-status" role="status"></p>
+        <button id="teacher-classes-account-edit" class="btn btn-secondary account-profile-edit" type="button" aria-haspopup="dialog" aria-controls="teacher-classes-dialog" hidden>Sửa lớp giảng dạy</button>
         <button id="teacher-logout" class="logout-btn" type="button">Đăng xuất</button>
       </div>
     </details>
@@ -87,7 +92,33 @@
           <label for="result-academic-year">Năm học</label>
           <select id="result-academic-year" aria-label="Năm học xem kết quả"></select>
         </div>
+        <div id="result-level-field" class="school-toolbar-item" hidden>
+          <label for="result-level">Cấp học</label>
+          <select id="result-level"></select>
+        </div>
+        <button id="teacher-classes-edit" class="btn btn-secondary" type="button" aria-haspopup="dialog" aria-controls="teacher-classes-dialog" hidden>Sửa lớp giảng dạy</button>
       </div>
+      <dialog id="teacher-classes-dialog" class="teaching-classes-dialog" aria-labelledby="teacher-classes-title" hidden>
+        <form id="teacher-classes-form">
+          <h2 id="teacher-classes-title">Lớp giảng dạy theo trường</h2>
+          <div class="teaching-classes-fields">
+            <label class="form-group">Trường giảng dạy
+              <select name="schoolId" required autofocus></select>
+            </label>
+            <div>
+              <label class="form-group">Lớp giảng dạy
+                <input name="classes" maxlength="2560" placeholder="VD 3A1, 4A2" aria-describedby="teacher-classes-help" spellcheck="false">
+              </label>
+              <p id="teacher-classes-help">Nhập các lớp cách nhau bằng dấu phẩy. Để trống nếu trường này không có lớp giảng dạy.</p>
+            </div>
+          </div>
+          <p id="teacher-classes-status" role="status"></p>
+          <div class="teaching-classes-actions">
+            <button id="teacher-classes-cancel" class="btn btn-secondary" type="button">Đóng</button>
+            <button id="teacher-classes-save" class="btn btn-primary" type="submit">Lưu danh sách lớp</button>
+          </div>
+        </form>
+      </dialog>
       <div class="nav-tabs">
         <button id="tab-lessons-btn" type="button" class="tab-btn active">
           📋 Kết quả theo bài học
@@ -109,13 +140,14 @@
         <div id="student-history-table-container" class="table-responsive" tabindex="0" role="region" aria-labelledby="student-history-title" hidden>
           <table id="student-history-table" role="table">
             <thead role="rowgroup"><tr role="row">
-              <th scope="col" role="columnheader">Thời điểm (giờ Việt Nam)</th>
-              <th scope="col" role="columnheader">Tài khoản</th>
-              <th scope="col" role="columnheader">Thao tác</th>
-              <th id="student-history-school-heading" scope="col" role="columnheader" hidden>Trường học</th>
-              <th scope="col" role="columnheader">Trước</th>
-              <th scope="col" role="columnheader">Sau</th>
-              <th scope="col" role="columnheader">Số lượt làm</th>
+              <th scope="col" role="columnheader">STT</th>
+              <th scope="col" role="columnheader" aria-sort="descending"><button type="button" class="ranking-sort" data-table-sort="time">Thời điểm (giờ Việt Nam) <span aria-hidden="true">▼</span></button></th>
+              <th scope="col" role="columnheader"><button type="button" class="ranking-sort" data-table-sort="actor">Tài khoản <span aria-hidden="true">↕</span></button></th>
+              <th scope="col" role="columnheader"><button type="button" class="ranking-sort" data-table-sort="action">Thao tác <span aria-hidden="true">↕</span></button></th>
+              <th id="student-history-school-heading" scope="col" role="columnheader" hidden><button type="button" class="ranking-sort" data-table-sort="school">Trường học <span aria-hidden="true">↕</span></button></th>
+              <th scope="col" role="columnheader"><button type="button" class="ranking-sort" data-table-sort="before">Trước <span aria-hidden="true">↕</span></button></th>
+              <th scope="col" role="columnheader"><button type="button" class="ranking-sort" data-table-sort="after">Sau <span aria-hidden="true">↕</span></button></th>
+              <th scope="col" role="columnheader"><button type="button" class="ranking-sort" data-table-sort="attempts">Số lượt làm <span aria-hidden="true">↕</span></button></th>
             </tr></thead>
             <tbody id="student-history-rows" role="rowgroup"></tbody>
           </table>
@@ -185,7 +217,16 @@
         <p id="account-status" role="status"></p>
         <div class="account-table-container">
           <table id="account-table" aria-label="Danh sách tài khoản giáo viên">
-            <thead><tr><th scope="col">Giáo viên</th><th scope="col">Môn dạy</th><th scope="col">Lớp phụ trách</th><th scope="col">Trường học</th><th scope="col">Quyền</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+            <thead><tr>
+              <th scope="col">STT</th>
+              <th scope="col" aria-sort="ascending"><button type="button" class="ranking-sort" data-table-sort="name">Giáo viên <span aria-hidden="true">▲</span></button></th>
+              <th scope="col"><button type="button" class="ranking-sort" data-table-sort="subject">Môn dạy <span aria-hidden="true">↕</span></button></th>
+              <th scope="col"><button type="button" class="ranking-sort" data-table-sort="classes">Lớp phụ trách <span aria-hidden="true">↕</span></button></th>
+              <th scope="col"><button type="button" class="ranking-sort" data-table-sort="school">Trường học <span aria-hidden="true">↕</span></button></th>
+              <th scope="col"><button type="button" class="ranking-sort" data-table-sort="permission">Quyền <span aria-hidden="true">↕</span></button></th>
+              <th scope="col"><button type="button" class="ranking-sort" data-table-sort="status">Trạng thái <span aria-hidden="true">↕</span></button></th>
+              <th scope="col">Thao tác</th>
+            </tr></thead>
             <tbody id="account-list"></tbody>
           </table>
         </div>
@@ -194,6 +235,10 @@
           <p>Thêm hoặc đổi tên trường. Tắt “Cho học sinh chọn” để ẩn trường khỏi danh sách làm bài.</p>
           <form id="school-form">
             <label class="form-group">Tên trường<input name="schoolName" maxlength="180" required placeholder="Tên trường học"></label>
+            <fieldset class="school-level-field">
+              <legend>Cấp học</legend>
+              <div id="school-level-options"></div>
+            </fieldset>
             <label><input name="schoolActive" type="checkbox" checked> Cho học sinh chọn</label>
             <button class="btn btn-primary" type="submit" id="school-save">Thêm trường</button>
             <button class="btn btn-secondary" type="button" id="school-cancel" hidden>Hủy</button>
@@ -229,11 +274,7 @@
               <input name="title" maxlength="160" required>
             </label>
             <label class="form-group">Khối
-              <select name="grade" required>
-                <option value="3">Lớp 3</option>
-                <option value="4">Lớp 4</option>
-                <option value="5">Lớp 5</option>
-              </select>
+              <select name="grade" required></select>
             </label>
             <label class="form-group">Thời gian (phút)
               <input name="minutes" type="number" min="1" max="120" step="1" value="15" required>
@@ -304,7 +345,25 @@
             <button id="managed-lessons-refresh" type="button" class="btn btn-secondary">🔄 Tải lại</button>
           </div>
           <p id="managed-lessons-status" role="status" style="color: var(--muted); font-size: 0.9rem; margin: 8px 0;"></p>
-          <ul id="managed-lessons-list" class="managed-lesson-list" aria-label="Danh sách bài học có thể chỉnh sửa"></ul>
+          <p id="lesson-copy-notice" role="status" tabindex="-1"></p>
+          <dialog id="lesson-copy-dialog" class="lesson-copy-dialog" aria-labelledby="lesson-copy-heading" hidden>
+            <h2 id="lesson-copy-heading">Sao chép bộ câu hỏi</h2>
+            <p id="lesson-copy-source"></p>
+            <form id="lesson-copy-form" class="teaching-classes-fields">
+              <label class="form-group">Trường nhận bản sao
+                <select id="lesson-copy-school" required></select>
+              </label>
+              <label class="form-group">Tên bài ở trường nhận
+                <input id="lesson-copy-title" type="text" maxlength="160" required>
+              </label>
+              <p id="lesson-copy-error" role="alert"></p>
+              <div class="managed-lesson-actions">
+                <button id="lesson-copy-submit" type="submit" class="btn btn-primary">Sao chép</button>
+                <button id="lesson-copy-cancel" type="button" class="btn btn-secondary">Hủy</button>
+              </div>
+            </form>
+          </dialog>
+          <div id="managed-lessons-list" class="managed-lesson-groups"></div>
         </section>
       </section>
 
@@ -338,11 +397,7 @@
             <div class="filter-group lesson-filters">
               <div class="filter-item">
                 <label for="lesson-grade">Khối:</label>
-                <select id="lesson-grade">
-                  <option value="3">Lớp 3</option>
-                  <option value="4">Lớp 4</option>
-                  <option value="5">Lớp 5</option>
-                </select>
+                <select id="lesson-grade"></select>
               </div>
               <div class="filter-item">
                 <label for="lesson-search">Tìm bài:</label>
@@ -399,7 +454,7 @@
           <table>
             <thead>
               <tr>
-                <th style="width: 50px;" scope="col" aria-sort="ascending"><button type="button" class="ranking-sort" data-table-sort="index">STT <span aria-hidden="true">▲</span></button></th>
+                <th style="width: 50px;" scope="col">STT</th>
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="name">Họ và tên <span aria-hidden="true">↕</span></button></th>
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="class">Lớp <span aria-hidden="true">↕</span></button></th>
                 <th id="result-school-heading" scope="col" hidden><button type="button" class="ranking-sort" data-table-sort="school">Trường <span aria-hidden="true">↕</span></button></th>
@@ -407,7 +462,7 @@
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="score">Điểm số <span aria-hidden="true">↕</span></button></th>
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="level">Xếp loại <span aria-hidden="true">↕</span></button></th>
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="duration">Thời gian làm bài <span aria-hidden="true">↕</span></button></th>
-                <th scope="col"><button type="button" class="ranking-sort" data-table-sort="submitted">Thời gian nộp <span aria-hidden="true">↕</span></button></th>
+                <th scope="col" aria-sort="descending"><button type="button" class="ranking-sort" data-table-sort="submitted">Thời gian nộp <span aria-hidden="true">▼</span></button></th>
                 <th scope="col" style="text-align: center;">Bài làm</th>
                 <th id="result-actions-heading" scope="col" style="text-align: center;" data-edit-mode hidden>Hành động</th>
               </tr>
@@ -468,12 +523,7 @@
             <!-- Bộ lọc Khối -->
             <div class="filter-item">
               <label for="ranking-grade-filter">Khối:</label>
-              <select id="ranking-grade-filter">
-                <option value="ALL">Tất cả các khối</option>
-                <option value="3">Khối 3</option>
-                <option value="4">Khối 4</option>
-                <option value="5">Khối 5</option>
-              </select>
+              <select id="ranking-grade-filter"></select>
             </div>
 
             <!-- Bộ lọc Lớp (khi xem Học sinh) -->
@@ -498,7 +548,7 @@
           <table>
             <thead>
               <tr>
-                <th style="width: 70px; text-align: center;" scope="col" aria-sort="ascending"><button type="button" class="ranking-sort" data-table-sort="rank">Hạng <span aria-hidden="true">▲</span></button></th>
+                <th style="width: 70px; text-align: center;" scope="col">Hạng</th>
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="class">Lớp <span aria-hidden="true">↕</span></button></th>
                 <th id="ranking-class-school-heading" scope="col" hidden><button type="button" class="ranking-sort" data-table-sort="school">Trường <span aria-hidden="true">↕</span></button></th>
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="grade">Khối <span aria-hidden="true">↕</span></button></th>
@@ -507,7 +557,7 @@
                 <th style="text-align: center;" scope="col"><button type="button" class="ranking-sort" data-table-sort="attempts">Tổng lượt làm <span aria-hidden="true">↕</span></button></th>
                 <th style="text-align: center;" scope="col"><button type="button" class="ranking-sort" data-table-sort="average">Điểm trung bình <span aria-hidden="true">↕</span></button></th>
                 <th style="text-align: center;" scope="col"><button type="button" class="ranking-sort" data-table-sort="maximum">Điểm cao nhất <span aria-hidden="true">↕</span></button></th>
-                <th style="text-align: center;" scope="col"><button type="button" class="ranking-sort" data-table-sort="good">Tỉ lệ Xuất sắc (≥ 9đ) <span aria-hidden="true">↕</span></button></th>
+                <th style="text-align: center;" scope="col" aria-sort="descending"><button type="button" class="ranking-sort" data-table-sort="good">Tỉ lệ Xuất sắc (≥ 9đ) <span aria-hidden="true">▼</span></button></th>
                 <th style="text-align: center;">Chi tiết</th>
               </tr>
             </thead>
@@ -544,13 +594,13 @@
           <table>
             <thead>
               <tr>
-                <th style="width: 70px; text-align: center;" scope="col" aria-sort="ascending"><button type="button" class="ranking-sort" data-table-sort="rank">Hạng <span aria-hidden="true">▲</span></button></th>
+                <th style="width: 70px; text-align: center;" scope="col">Hạng</th>
                 <th class="student-name-cell" scope="col"><button type="button" class="ranking-sort" data-table-sort="student_name">Họ và tên <span aria-hidden="true">↕</span></button></th>
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="class_name">Lớp <span aria-hidden="true">↕</span></button></th>
                 <th id="ranking-student-school-heading" scope="col" hidden><button type="button" class="ranking-sort" data-table-sort="school_name">Trường <span aria-hidden="true">↕</span></button></th>
                 <th class="student-progress-cell" scope="col"><button type="button" class="ranking-sort" data-table-sort="progress">Tiến độ bài học <span aria-hidden="true">↕</span></button></th>
                 <th style="text-align: center;" scope="col"><button type="button" class="ranking-sort" data-table-sort="total_attempts">Tổng lượt làm <span aria-hidden="true">↕</span></button></th>
-                <th style="text-align: center;" scope="col"><button type="button" class="ranking-sort" data-table-sort="avg_score">Điểm trung bình <span aria-hidden="true">↕</span></button></th>
+                <th style="text-align: center;" scope="col" aria-sort="descending"><button type="button" class="ranking-sort" data-table-sort="avg_score">Điểm trung bình <span aria-hidden="true">▼</span></button></th>
                 <th style="text-align: center;" scope="col"><button type="button" class="ranking-sort" data-table-sort="max_score">Điểm cao nhất <span aria-hidden="true">↕</span></button></th>
                 <th style="text-align: center;" scope="col"><button type="button" class="ranking-sort" data-table-sort="avg_time_seconds">Thời gian làm TB <span aria-hidden="true">↕</span></button></th>
                 <th scope="col"><button type="button" class="ranking-sort" data-table-sort="latest_submission">Lần nộp gần nhất <span aria-hidden="true">↕</span></button></th>
@@ -618,6 +668,7 @@
     <div style="overflow-x: auto;">
       <table id="student-attempts-table" hidden>
         <thead><tr>
+          <th scope="col">STT</th>
           <th scope="col"><button type="button" class="ranking-sort" data-table-sort="lesson">Bài học <span aria-hidden="true">↕</span></button></th>
           <th scope="col"><button type="button" class="ranking-sort" data-table-sort="score">Điểm <span aria-hidden="true">↕</span></button></th>
           <th scope="col"><button type="button" class="ranking-sort" data-table-sort="correct">Số câu đúng <span aria-hidden="true">↕</span></button></th>
@@ -657,11 +708,7 @@
     <form id="gradebook-form">
       <div class="lesson-editor-grid">
         <label class="form-group">Khối học
-          <select id="gradebook-grade">
-            <option value="3">Lớp 3</option>
-            <option value="4">Lớp 4</option>
-            <option value="5">Lớp 5</option>
-          </select>
+          <select id="gradebook-grade"></select>
         </label>
         <label class="form-group">Lớp học
           <select id="gradebook-class">

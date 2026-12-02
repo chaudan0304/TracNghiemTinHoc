@@ -23,7 +23,12 @@ export function createTableSorter(body, collator, defaultKey, defaultDirection, 
   }
 
   function apply() {
-    body.append(...order(Array.from(body.rows), row => rowKeys.get(row)));
+    const ordered = order(Array.from(body.rows), row => rowKeys.get(row));
+    ordered.forEach((row, index) => {
+      const firstCell = row.cells[0];
+      if (firstCell.hasAttribute('data-row-number')) firstCell.textContent = index + 1;
+    });
+    body.append(...ordered);
   }
 
   buttons.forEach(button => {

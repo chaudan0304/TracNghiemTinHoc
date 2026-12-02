@@ -2,6 +2,15 @@ import { database, ensureTableOnce, grade, json, loginClientKey } from '../lib/s
 import { getLessonSchoolIds, loadLesson, questionFeedback, validLessonId } from '../lib/lesson-store.js';
 import { DEFAULT_SCHOOL_ID, validSchoolId } from '../lib/schools.js';
 import { currentAcademicYear } from '../lib/academic-year.js';
+import { classGrade, schoolSupportsGrade } from '../lib/education.js';
+
+async function existingSubmissionMatches(sql, { id, lessonId, name, className, schoolId, answers }) {
+  const [existing] = await sql`SELECT lesson_id, student_name, original_student_name, class_name, original_class_name, answers, school_id FROM quiz_attempts WHERE id = ${id}`;
+  return Boolean(existing && (existing.school_id ?? DEFAULT_SCHOOL_ID) === schoolId && existing.lesson_id === lessonId &&
+    (existing.original_student_name ?? existing.student_name) === name.trim() &&
+    (existing.original_class_name ?? existing.class_name) === className.trim() &&
+    JSON.stringify(existing.answers) === JSON.stringify(answers));
+}
 
 export function createSubmitHandler(getDatabase = database, prepare = ensureTableOnce) {
 return async function handler(request, response) {
@@ -21,8 +30,16 @@ return async function handler(request, response) {
     }
     const result = grade(lesson, answers);
     await prepare(sql);
-    const [school] = await sql`SELECT id FROM quiz_schools WHERE id = ${schoolId} AND active = true`;
+    const [school] = await sql`SELECT id, levels FROM quiz_schools WHERE id = ${schoolId} AND active = true`;
     if (!school) return json(response, 400, { error: 'SCHOOL_NOT_AVAILABLE' });
+    const submission = { id, lessonId, name, className, schoolId, answers };
+    const resultBody = { id, ...result, ...(includeReview === true ? { review: lesson.questions.map(questionFeedback) } : {}) };
+    const eligibilityError = !schoolSupportsGrade(school, lesson.grade) ? 'SCHOOL_GRADE_MISMATCH'
+      : classGrade(className) !== lesson.grade ? 'CLASS_GRADE_MISMATCH' : '';
+    if (eligibilityError) {
+      if (await existingSubmissionMatches(sql, submission)) return json(response, 200, resultBody);
+      return json(response, 400, { error: eligibilityError });
+    }
     const clientKey = loginClientKey(request, `${process.env.SESSION_SECRET || 'quiz-submit'}:${lessonId}`);
     const [limit] = await sql`INSERT INTO submission_limits (client_key, attempts) VALUES (${clientKey}, 1)
       ON CONFLICT (client_key) DO UPDATE SET
@@ -37,14 +54,10 @@ return async function handler(request, response) {
     const inserted = await sql`INSERT INTO quiz_attempts (id, lesson_id, student_name, class_name, answers, correct_count, total_questions, score, time_taken_seconds, academic_year, school_id)
       VALUES (${id}, ${lessonId}, ${name.trim()}, ${className.trim()}, ${JSON.stringify(answers)}::jsonb, ${result.correctCount}, ${result.totalQuestions}, ${result.score}, ${duration}, ${academicYear}, ${schoolId})
       ON CONFLICT (id) DO NOTHING RETURNING id`;
-    if (inserted.length === 0) {
-      const [existing] = await sql`SELECT lesson_id, student_name, original_student_name, class_name, original_class_name, answers, school_id FROM quiz_attempts WHERE id = ${id}`;
-      if (!existing || (existing.school_id ?? DEFAULT_SCHOOL_ID) !== schoolId || existing.lesson_id !== lessonId || (existing.original_student_name ?? existing.student_name) !== name.trim() ||
-          (existing.original_class_name ?? existing.class_name) !== className.trim() || JSON.stringify(existing.answers) !== JSON.stringify(answers)) {
-        return json(response, 409, { error: 'SUBMISSION_ID_CONFLICT' });
-      }
+    if (inserted.length === 0 && !await existingSubmissionMatches(sql, submission)) {
+      return json(response, 409, { error: 'SUBMISSION_ID_CONFLICT' });
     }
-    return json(response, 200, { id, ...result, ...(includeReview === true ? { review: lesson.questions.map(questionFeedback) } : {}) });
+    return json(response, 200, resultBody);
   } catch (error) {
     if (error.message === 'DATABASE_NOT_CONFIGURED' || error.code === '42P01') return json(response, 503, { error: 'STORAGE_NOT_CONFIGURED' });
     if (error.message === 'LESSON_NOT_FOUND') return json(response, 404, { error: 'LESSON_NOT_FOUND' });

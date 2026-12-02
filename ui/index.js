@@ -1,9 +1,10 @@
 import './compat.js';
 import { lessonDisplayTitle, normalizeSearch } from './lesson-title.js';
 import { flushPendingSubmissions, readPendingSubmissions } from './submission-queue.js';
+import { GRADES, schoolSupportsGrade } from '../lib/education.js';
 (async function initializeHome() {
     const grid = document.getElementById('lessons');
-    const tabs = document.querySelectorAll('.tab-btn');
+    const tabs = document.getElementById('grade-tabs');
     const searchInput = document.getElementById('search-lesson');
     const errorMessage = document.getElementById('error');
     const retryButton = document.getElementById('retry-lessons');
@@ -16,6 +17,7 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
     let loadedLessons = [];
     let currentGrade = 'all';
     let homeSchools = [];
+    let lessonsRequest = 0;
 
     async function syncPendingQueue() {
       const queued = readPendingSubmissions();
@@ -29,7 +31,9 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
       const remaining = flushResult.remaining;
       if (remaining.length) {
         pendingSyncBanner.classList.remove('is-success');
-        pendingSyncText.textContent = `⚠️ Còn ${remaining.length} kết quả chưa gửi được do mất kết nối.`;
+        pendingSyncText.textContent = flushResult.gradeMismatches
+          ? `⚠️ Còn ${remaining.length} kết quả lưu trên máy. Có ${flushResult.gradeMismatches} kết quả cần giáo viên kiểm tra trường hoặc lớp.`
+          : `⚠️ Còn ${remaining.length} kết quả chưa gửi được do mất kết nối.`;
         pendingSyncBtn.hidden = false;
         pendingSyncBtn.disabled = false;
       } else if (succeeded.length) {
@@ -85,32 +89,43 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
 
     homeSchool.addEventListener('change', () => {
       try { if (homeSchool.value) localStorage.setItem(LAST_SCHOOL_KEY, homeSchool.value); } catch {}
+      currentGrade = 'all';
+      loadedLessons = [];
+      updateGradeTabCounts();
+      grid.replaceChildren();
       loadLessons();
     });
 
-    retryButton.addEventListener('click', loadLessons);
-    await loadHomeSchools();
-    await loadLessons();
-
     function updateGradeTabCounts() {
-      const counts = { all: loadedLessons.length, '3': 0, '4': 0, '5': 0 };
+      const counts = { all: loadedLessons.length };
       for (const lesson of loadedLessons) {
         const key = String(lesson.grade);
-        if (key in counts) counts[key] += 1;
+        counts[key] = (counts[key] || 0) + 1;
       }
-      tabs.forEach(btn => {
-        const grade = btn.dataset.grade;
+      const school = homeSchools.find(item => item.id === homeSchool.value);
+      const grades = GRADES.filter(grade => schoolSupportsGrade(school, grade) && (school?.levels?.length || counts[grade]));
+      tabs.replaceChildren();
+      for (const grade of ['all', ...grades.map(String)]) {
         const label = grade === 'all' ? 'Tất cả bài học' : `Lớp ${grade}`;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tab-btn';
+        btn.dataset.grade = grade;
         btn.textContent = `${label} (${counts[grade] ?? 0})`;
-      });
+        tabs.append(btn);
+      }
+      if (currentGrade !== 'all' && !grades.includes(Number(currentGrade))) currentGrade = 'all';
+      updateActiveGrade();
     }
 
     async function loadLessons() {
+      const request = ++lessonsRequest;
       retryButton.disabled = true;
       errorMessage.textContent = '';
       try {
         const schoolQuery = homeSchool.value ? `?schoolId=${encodeURIComponent(homeSchool.value)}` : '';
         const response = await fetch(`/api/lessons${schoolQuery}`);
+        if (request !== lessonsRequest) return;
         if (!response.ok) {
           const payload = await response.json().catch(() => ({}));
           if (payload.error === 'STORAGE_NOT_CONFIGURED') {
@@ -118,15 +133,19 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
           }
           throw new Error('Không tải được danh sách bài học.');
         }
-        loadedLessons = (await response.json()).lessons;
+        const data = await response.json();
+        if (request !== lessonsRequest) return;
+        const school = homeSchools.find(item => item.id === homeSchool.value);
+        loadedLessons = data.lessons.filter(lesson => schoolSupportsGrade(school, lesson.grade));
         retryButton.hidden = true;
         updateGradeTabCounts();
         renderLessons();
       } catch {
+        if (request !== lessonsRequest) return;
         errorMessage.textContent = 'Không tải được danh sách bài học. Em có thể thử lại.';
         retryButton.hidden = false;
       } finally {
-        retryButton.disabled = false;
+        if (request === lessonsRequest) retryButton.disabled = false;
       }
     }
 
@@ -163,7 +182,7 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
         tags.className = 'card-tags';
         const tag = document.createElement('div');
         tag.className = 'tag';
-        tag.textContent = lesson.subjectBadge || 'TIN HỌC TIỂU HỌC';
+        tag.textContent = lesson.subjectBadge || `TIN HỌC LỚP ${lesson.grade}`;
         tags.append(tag);
         const lessonSchools = Array.isArray(lesson.schoolIds) && lesson.schoolIds.length
           ? lesson.schoolIds
@@ -196,17 +215,25 @@ import { flushPendingSubmissions, readPendingSubmissions } from './submission-qu
       }
     }
 
-    // Sự kiện chuyển Tab
-    tabs.forEach(btn => {
-      btn.addEventListener('click', () => {
-        tabs.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        currentGrade = btn.dataset.grade;
-        renderLessons();
-      });
+    function updateActiveGrade() {
+      for (const btn of tabs.querySelectorAll('button[data-grade]')) {
+        const active = btn.dataset.grade === currentGrade;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+    }
+    tabs.addEventListener('click', event => {
+      const button = event.target.closest('button[data-grade]');
+      if (!button) return;
+      currentGrade = button.dataset.grade;
+      updateActiveGrade();
+      renderLessons();
     });
 
     // Sự kiện tìm kiếm
     searchInput.addEventListener('input', renderLessons);
+    retryButton.addEventListener('click', loadLessons);
+    await loadHomeSchools();
+    await loadLessons();
 
 })();

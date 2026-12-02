@@ -2,6 +2,7 @@ import './compat.js';
 import { lessonDisplayTitle } from './lesson-title.js';
 import { getScoreLevel } from '../lib/score-levels.js';
 import { selectIncorrectQuestions } from '../lib/retry-questions.js';
+import { classGrade, schoolSupportsGrade } from '../lib/education.js';
 import { clearQuizDraft, loadQuizDraft, saveQuizDraft } from './quiz-draft.js';
 import {
   flushPendingSubmissions, postSubmission, readPendingSubmissions,
@@ -19,6 +20,7 @@ async function initializeQuiz() {
     const LAST_SCHOOL_KEY = 'quiz-last-school-id';
     const schoolSelect = document.getElementById('student-school-input');
     let schools = [];
+    let refreshSchoolSelection = () => {};
     async function loadSchools() {
       const status = document.getElementById('school-load-status');
       const reload = document.getElementById('school-reload');
@@ -44,8 +46,7 @@ async function initializeQuiz() {
         }
         schoolSelect.disabled = !schools.length;
         status.textContent = schools.length ? '' : 'Chưa có trường đang nhận bài. Em hãy báo giáo viên.';
-        if (typeof applyLessonSchoolLock === 'function') applyLessonSchoolLock();
-        if (typeof refreshDraftBanner === 'function') refreshDraftBanner();
+        refreshSchoolSelection();
       } catch {
         status.textContent = 'Không tải được trường học. Em hãy kiểm tra kết nối và tải lại.';
         reload.hidden = false;
@@ -85,13 +86,14 @@ async function initializeQuiz() {
     }
     function applyLessonSchoolLock() {
       const lessonSchools = allowedLessonSchools();
-      if (!lessonSchools.length || !schools.length) return;
-      const matched = schools.filter(item => lessonSchools.includes(item.id));
+      if (!schools.length) return;
+      const matched = schools.filter(item => (!lessonSchools.length || lessonSchools.includes(item.id)) && schoolSupportsGrade(item, lesson.grade));
+      if (!lessonSchools.length && matched.length === schools.length) return;
       const schoolStatus = document.getElementById('school-load-status');
       if (!matched.length) {
         schoolSelect.replaceChildren(new Option('Trường chưa mở nhận bài', ''));
         schoolSelect.disabled = true;
-        schoolStatus.textContent = '⚠️ Bài học này thuộc trường hiện chưa mở nhận bài.';
+        schoolStatus.textContent = `Chưa có trường đang nhận bài cho khối ${lesson.grade}.`;
         return;
       }
       if (matched.length === 1) {
@@ -114,6 +116,7 @@ async function initializeQuiz() {
       schoolStatus.textContent = `🏫 Bài học áp dụng cho ${matched.length} trường trong danh sách.`;
     }
     applyLessonSchoolLock();
+    document.getElementById('student-class-input').placeholder = `Ví dụ ${lesson.grade}A1`;
     if (!Array.isArray(lesson.questions) || !lesson.questions.length || lesson.questions.some(q => !Array.isArray(q.options))) throw new Error("Dữ liệu câu hỏi không hợp lệ");
     const displayTitle = lessonDisplayTitle(lesson);
     /**
@@ -379,8 +382,7 @@ async function initializeQuiz() {
       const cleanClass = classInput.value.trim().toUpperCase();
       const school = schools.find(item => item.id === schoolSelect.value);
       const allowedSchools = allowedLessonSchools();
-      const schoolLockedValid = Boolean(allowedSchools.length && school && allowedSchools.includes(school.id));
-      if (!school || (schoolSelect.disabled && !schoolLockedValid)) {
+      if (!school || (allowedSchools.length && !allowedSchools.includes(school.id)) || !schoolSupportsGrade(school, lesson.grade)) {
         showFormError('Em hãy chọn trường học trước khi bắt đầu nhé!');
         schoolSelect.focus();
         return;
@@ -391,8 +393,8 @@ async function initializeQuiz() {
         nameInput.focus();
         return;
       }
-      if (!cleanClass) {
-        showFormError("Em hãy nhập tên Lớp học (ví dụ: 4A1) trước khi bấm Bắt đầu nhé!");
+      if (classGrade(cleanClass) !== lesson.grade) {
+        showFormError(`Bài này dành cho khối ${lesson.grade}. Em hãy nhập lớp phù hợp, ví dụ ${lesson.grade}A1.`);
         classInput.focus();
         return;
       }
@@ -949,7 +951,7 @@ async function initializeQuiz() {
       statusBanner.className = 'mt-3 text-center text-xs font-extrabold text-[#047857]';
 
       const result = await postSubmission(submission.payload);
-      if (result.ok || !result.retryable) {
+      if (result.ok || (!result.retryable && !result.gradeMismatch)) {
         removePendingSubmission(submission.payload.id);
       }
       if (pendingSubmission !== submission) return;
@@ -969,7 +971,9 @@ async function initializeQuiz() {
         statusBanner.className = 'mt-3 text-center text-xs font-extrabold text-[#059669]';
       } else {
         if (!result.retryable) pendingSubmission = null;
-        statusBanner.textContent = result.rateLimited
+        statusBanner.textContent = result.gradeMismatch
+          ? '⚠️ Trường hoặc lớp không phù hợp với bài. Em hãy báo giáo viên. Kết quả vẫn được lưu tạm trên máy.'
+          : result.rateLimited
           ? '⚠️ Hệ thống đang bận. Em hãy chờ một lúc rồi bấm Gửi lại kết quả.'
           : result.retryable
             ? '⚠️ Chưa gửi được kết quả. Kết quả đã được lưu tạm trên máy; khi có mạng lại hệ thống sẽ tự gửi hoặc em bấm Gửi lại kết quả.'
@@ -1002,7 +1006,9 @@ async function initializeQuiz() {
         banner.dataset.state = 'pending';
         btn.hidden = false;
         btn.disabled = false;
-        text.textContent = `⚠️ Còn ${remaining.length} kết quả chưa gửi được do mất kết nối.`;
+        text.textContent = flushResult.gradeMismatches
+          ? `⚠️ Còn ${remaining.length} kết quả lưu trên máy. Có ${flushResult.gradeMismatches} kết quả cần giáo viên kiểm tra trường hoặc lớp.`
+          : `⚠️ Còn ${remaining.length} kết quả chưa gửi được do mất kết nối.`;
       } else if (succeeded.length) {
         banner.dataset.state = 'done';
         banner.className = 'mb-4 rounded-2xl border-2 border-[#6ee7b7] bg-[#ecfdf5] p-3.5 text-xs sm:text-sm font-bold text-[#064e3b] flex flex-wrap items-center justify-between gap-2.5';
@@ -1243,6 +1249,10 @@ async function initializeQuiz() {
       }
     });
 
+    refreshSchoolSelection = () => {
+      applyLessonSchoolLock();
+      refreshDraftBanner();
+    };
     if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", initApp); else initApp();
 }
 

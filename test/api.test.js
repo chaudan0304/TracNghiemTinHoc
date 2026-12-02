@@ -203,7 +203,7 @@ test('teacher results filter before paging with a stable order', async () => {
   let queryValues;
   const sql = async (strings, ...values) => {
     assert.match(strings.join('?'), /SELECT id, lesson_id/);
-    assert.match(strings.join('?'), /class_name = \?[\s\S]*position\(lower\(\?\) in lower\(student_name\)\)[\s\S]*ORDER BY submitted_at DESC, id DESC LIMIT 100 OFFSET/);
+    assert.match(strings.join('?'), /class_name = \?[\s\S]*position\(lower\(\?\) in lower\(student_name\)\)[\s\S]*ORDER BY submitted_at DESC, id DESC LIMIT \? OFFSET \?/);
     queryValues = values;
     return [{ id: 'one' }];
   };
@@ -213,7 +213,7 @@ test('teacher results filter before paging with a stable order', async () => {
     await handler({ method: 'GET', headers: { cookie: `teacher_session=${teacherSessionToken('admin')}` }, url: `/api/teacher?lessonId=${lessonId}&offset=100&className=4A1&search=An` }, result);
     assert.equal(result.code, 200);
     assert.deepEqual(result.body.rows, [{ id: 'one' }]);
-    assert.deepEqual(queryValues, [lessonId, '4A1', '4A1', 'An', 'An', 'quynh-loc', null, null, null, null, null, 100]);
+    assert.deepEqual(queryValues, [lessonId, '4A1', '4A1', 'An', 'An', 'quynh-loc', null, null, null, null, null, 100, 100]);
   } finally {
     if (previous === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = previous;
   }
@@ -299,7 +299,8 @@ test('teacher ranking returns class list and grade totals', async () => {
     assert.equal(catalog['4'].length, 21);
     assert.ok(catalog['4'].every(id => id.startsWith('lop-4-')));
     assert.ok(catalog.all.some(id => id.startsWith('lop-3-')));
-    assert.deepEqual(values.slice(1), [9, '{}', 'quynh-loc', null, null, null, null, null, 9]);
+    assert.match(values[1], /1\[0-2\]/);
+    assert.deepEqual(values.slice(2), [9, '{}', 'quynh-loc', null, null, null, null, null, 9]);
     queryCalled = true;
     return [{ class_name: '4A1', student_count: 30, completed_lessons: 15, total_attempts: 120, avg_score: 8.5, max_score: 10, good_count: 95, latest_submission: new Date().toISOString() }];
   };
@@ -335,7 +336,8 @@ test('teacher student ranking filters by class and returns student aggregations'
     assert.equal(result.code, 200);
     assert.equal(result.body.students.length, 1);
     assert.equal(result.body.students[0].student_name, 'Nguyen Van A');
-    assert.deepEqual(queryValues.slice(1), ['{}', '4A1', '4A1', '4A1', 'quynh-loc', null, null, null, null, null]);
+    assert.match(queryValues[1], /1\[0-2\]/);
+    assert.deepEqual(queryValues.slice(2), ['{}', '4A1', '4A1', '4A1', 'quynh-loc', null, null, null, null, null]);
     assert.ok(JSON.parse(queryValues[0])['4'].includes('lop-4-bai-6'));
   } finally {
     if (previous === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = previous;
@@ -443,6 +445,7 @@ test('teacher student ranking supports SQL search, grade filtering, summary buck
     if (query.includes('FROM quiz_lessons')) return seedCatalog();
     capturedValues = values;
     assert.match(query, /WITH student_agg AS[\s\S]+LIMIT \? OFFSET \?/);
+    assert.match(query, /ROW_NUMBER\(\) OVER \(\s*ORDER BY avg_score DESC, ranking_avg_time_seconds ASC NULLS LAST, student_name ASC, class_name ASC\s*\)/);
     return [{
       total: 150, good: 80, fair: 40, pass: 20, low: 10,
       students: [{ student_name: 'Nguyễn Minh Khôi', class_name: '4A1', completed_lessons: 10, total_attempts: 12, avg_score: 9.2, max_score: 10, avg_time_seconds: 150, latest_submission: '2026-11-29T10:00:00Z' }]
@@ -451,21 +454,22 @@ test('teacher student ranking supports SQL search, grade filtering, summary buck
   const handler = createTeacherHandler(() => sql, async () => {});
 
   const badGrade = response();
-  await handler({ method: 'GET', headers, url: '/api/teacher?type=ranking&mode=student&offset=0&grade=9' }, badGrade);
+  await handler({ method: 'GET', headers, url: '/api/teacher?type=ranking&mode=student&offset=0&grade=13' }, badGrade);
   assert.equal(badGrade.code, 400);
 
   const paged = response();
   await handler({
     method: 'GET',
     headers,
-    url: '/api/teacher?type=ranking&mode=student&offset=0&limit=50&grade=4&className=ALL&search=Kh%C3%B4i'
+    url: '/api/teacher?type=ranking&mode=student&offset=0&limit=50&grade=10&level=high&className=ALL&search=Kh%C3%B4i'
   }, paged);
   assert.equal(paged.code, 200);
   assert.equal(paged.body.total, 150);
   assert.equal(paged.body.hasMore, true);
   assert.deepEqual(paged.body.summary, { good: 80, fair: 40, pass: 20, low: 10 });
   assert.equal(paged.body.students.length, 1);
-  assert.ok(capturedValues.includes('4'));
+  assert.ok(capturedValues.includes('10'));
+  assert.ok(capturedValues.some(value => Array.isArray(value) && value.join() === '10,11,12'));
   assert.ok(capturedValues.includes('khoi'));
   assert.ok(capturedValues.includes(50));
   assert.ok(capturedValues.includes(0));

@@ -1,7 +1,19 @@
+import { SCHOOL_LEVELS } from '../lib/education.js';
+
 export function initializeSchools(api, onSelectionChange) {
   const select = document.getElementById('result-school');
   const form = document.getElementById('school-form');
   const fields = [form.elements.schoolName, form.elements.schoolActive];
+  const levelOptions = document.getElementById('school-level-options');
+  const levelChoices = SCHOOL_LEVELS.map(level => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = level.id;
+    label.append(box, level.label);
+    levelOptions.append(label);
+    return box;
+  });
   const status = document.getElementById('school-status');
   const list = document.getElementById('school-list');
   const save = document.getElementById('school-save');
@@ -19,14 +31,12 @@ export function initializeSchools(api, onSelectionChange) {
     save.textContent = 'Thêm trường';
   }
 
-  async function load(teacher = identity) {
+  function refreshResultSchools(teacher) {
     identity = teacher;
     const previous = select.value;
-    const data = await api('/api/teacher?type=schools');
-    schools = data.schools;
     select.replaceChildren();
     resultSchools = teacher.role === 'admin' ? schools
-      : schools.filter(school => school.id === teacher.schoolId || Array.isArray(teacher.classesBySchool?.[school.id]));
+      : schools.filter(school => teacher.publicationSchoolIds.includes(school.id));
     const canViewAll = resultSchools.length >= 2;
     if (canViewAll) {
       const allLabel = teacher.role === 'admin'
@@ -34,12 +44,17 @@ export function initializeSchools(api, onSelectionChange) {
         : `Tất cả trường phụ trách (${resultSchools.length} trường)`;
       select.add(new Option(allLabel, 'ALL'));
     }
-    for (const school of resultSchools) select.add(new Option(school.name + (school.active ? '' : ' (đã ẩn)'), school.id));
+    for (const school of resultSchools) {
+      const inactive = school.active ? '' : ' (đã ẩn)';
+      const noClasses = teacher.role !== 'admin' && !teacher.classesBySchool?.[school.id]?.length;
+      select.add(new Option(school.name + inactive + (noClasses ? ' (chưa có lớp)' : ''), school.id));
+    }
 
     let nextValue = previous;
     if (!nextValue) {
       if (teacher.role !== 'admin') {
-        nextValue = canViewAll ? 'ALL' : teacher.schoolId;
+        const schoolsWithClasses = resultSchools.filter(school => teacher.classesBySchool?.[school.id]?.length);
+        nextValue = schoolsWithClasses.length > 1 ? 'ALL' : teacher.schoolId;
       } else {
         nextValue = 'quynh-loc';
       }
@@ -49,12 +64,19 @@ export function initializeSchools(api, onSelectionChange) {
       select.value = canViewAll ? 'ALL' : (resultSchools[0]?.id || '');
     }
     select.disabled = teacher.role !== 'admin' && resultSchools.length < 2;
+  }
+
+  async function load(teacher = identity) {
+    const data = await api('/api/teacher?type=schools');
+    schools = data.schools;
+    refreshResultSchools(teacher);
     list.replaceChildren();
     if (teacher.role !== 'admin') return;
     for (const school of schools) {
       const row = document.createElement('li');
       const name = document.createElement('span');
-      name.textContent = school.name + (school.active ? '' : ' · Đã ẩn khỏi danh sách học sinh');
+      const levels = SCHOOL_LEVELS.filter(level => school.levels?.includes(level.id)).map(level => level.label).join(', ');
+      name.textContent = `${school.name} · ${levels || 'Chưa xác nhận cấp học'}${school.active ? '' : ' · Đã ẩn khỏi danh sách học sinh'}`;
       const edit = document.createElement('button');
       edit.className = 'btn btn-secondary';
       edit.type = 'button';
@@ -65,6 +87,7 @@ export function initializeSchools(api, onSelectionChange) {
         editingId = school.id;
         fields[0].value = school.name;
         fields[1].checked = school.active;
+        for (const box of levelChoices) box.checked = school.levels?.includes(box.value) === true;
         save.textContent = 'Lưu trường';
         cancel.hidden = false;
         fields[0].focus();
@@ -78,12 +101,18 @@ export function initializeSchools(api, onSelectionChange) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (busy) return;
+    const levels = levelChoices.filter(box => box.checked).map(box => box.value);
+    if (!levels.length) {
+      status.textContent = 'Chọn ít nhất một cấp học.';
+      levelChoices[0].focus();
+      return;
+    }
     busy = true;
     save.disabled = cancel.disabled = true;
     try {
       await api('/api/teacher', { method: 'POST', body: JSON.stringify({
         action: editingId ? 'update-school' : 'create-school', id: editingId,
-        name: fields[0].value, active: fields[1].checked
+        name: fields[0].value, active: fields[1].checked, levels
       }) });
       reset();
       await load();
@@ -98,6 +127,7 @@ export function initializeSchools(api, onSelectionChange) {
   });
   return {
     load,
+    refreshResultSchools,
     get id() { return select.value; },
     get isAll() { return select.value === 'ALL'; },
     get name() {
